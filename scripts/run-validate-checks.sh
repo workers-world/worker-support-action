@@ -5,6 +5,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+maybe_py_compile() {
+  local target="$1"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -m py_compile "$target"
+  else
+    echo "SKIP python3 py_compile $target (python3 not on PATH)"
+  fi
+}
+
 test -x bump-compat-date/bump-worker-compat-date.sh
 test -x bump-cloudflare-dependencies/bump-cloudflare-npm-deps.sh
 test -f release/resolve-release-branch.sh
@@ -20,8 +29,8 @@ bash bump-cloudflare-dependencies/test-bump-cloudflare-npm-deps-lib.sh
 bash bump-cloudflare-dependencies/test-fanout-batch.sh
 bash -n config-drift-check/check-config-drift-remote.sh
 bash -n secret-scan/scan-secrets.sh
-python3 -m py_compile secret-scan/scan-secrets.py
-python3 -m py_compile pr-branch-cleanup/clean-stale-pr-branches.py
+maybe_py_compile secret-scan/scan-secrets.py
+maybe_py_compile pr-branch-cleanup/clean-stale-pr-branches.py
 test -f pr-branch-cleanup/pr-branch-cleanup.allowlist
 test -f pr-branch-cleanup/exclude-pr-branch-cleanup.txt
 test -f .github/workflows/bump-compat-date.yml
