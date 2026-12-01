@@ -15,6 +15,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=../release/resolve-release-branch.sh
 source "$REPO_ROOT/release/resolve-release-branch.sh"
+# shellcheck source=fanout-batch-lib.sh
+source "$SCRIPT_DIR/fanout-batch-lib.sh"
 ALLOWLIST_FILE="${ALLOWLIST_FILE:-$SCRIPT_DIR/cloudflare-npm-deps.allowlist}"
 ISSUE_REPO="${ISSUE_REPO:-workers-world/worker-support-action}"
 LIB_MJS="$SCRIPT_DIR/.bump-cloudflare-npm-deps-lib.mjs"
@@ -63,6 +65,13 @@ usage() {
   GH_TOKEN             gh CLI、clone 私有仓、开 PR（org PAT）
   NODE_AUTH_TOKEN      GitHub Packages（通常与 GH_TOKEN 相同；见各仓 .npmrc）
   SMOKE_TIMEOUT        开 PR 前 npm ci / check / test / lint 超时秒数（默认 600）
+  FANOUT_BATCHING      全 org apply 时分批开 PR（默认 1；--repo 单仓时自动关闭）
+  FANOUT_BATCH_SIZE    每批最多打开的 PR 数（默认 6）
+  FANOUT_BATCH_MIN_WAIT_SECONDS  两批之间最短等待秒数（默认 180）
+  FANOUT_BATCH_MAX_WAIT_SECONDS  等待本批 CI 的最长秒数（默认 1200）
+  FANOUT_WAIT_FOR_CHECKS         1=最短等待后轮询 PR checks 再开下一批；0=仅最短等待（默认 1）
+  FANOUT_BATCH_CHECK_DONE_RATIO  本批 PR 中 checks 需达到终态的比例（默认 0.8）
+  FANOUT_BATCH_CHECK_POLL_SECONDS  轮询间隔秒数（默认 30）
 EOF
 }
 
@@ -553,6 +562,7 @@ open_remote_pr() {
   if [[ "$DRY_RUN" -eq 1 ]]; then
     apply_upgrades_in_repo "$repo_dir" || true
     echo "DRY-RUN PR workers-world/$name ($n packages)" >&2
+    printf 'PR_URL:https://github.com/workers-world/%s/pull/0\n' "$name"
     rm -f "$lock_log" "$smoke_log"
     return 0
   fi
@@ -652,10 +662,19 @@ run_remote_apply() {
   ensure_git_identity
   ensure_npm_registry_auth
 
+  if [[ -n "$SINGLE_REPO" ]]; then
+    FANOUT_BATCHING=0
+  else
+    FANOUT_BATCHING="${FANOUT_BATCHING:-1}"
+  fi
+  fanout_reset_state
+  fanout_log_config
+
   process_one() {
     local name="$1"
     local dir="$workdir/$name"
     local pr_line rc=0
+    local opened_url=""
     [[ ! -f "$dir/package.json" ]] && {
       echo "SKIP $name: 无 package.json" >&2
       skip_count=$((skip_count + 1))
@@ -663,8 +682,10 @@ run_remote_apply() {
     }
     pr_line="$(open_remote_pr "$name" "$dir")" || rc=$?
     if [[ "$rc" -eq 0 && "$pr_line" == PR_URL:http* ]]; then
-      pr_urls+=("${pr_line#PR_URL:}")
+      opened_url="${pr_line#PR_URL:}"
+      pr_urls+=("$opened_url")
       pr_count=$((pr_count + 1))
+      fanout_note_pr_opened "$name" "$opened_url"
     elif [[ "$rc" -eq 4 ]]; then
       block_count=$((block_count + 1))
       blocked_lines+=("- \`$name\`: 见日志 BLOCK / BLOCK_REASON")
@@ -693,6 +714,8 @@ run_remote_apply() {
       process_one "$name"
     done
   fi
+
+  fanout_flush_remaining_batch
 
   echo "remote summary: pr=$pr_count skip=$skip_count fail=$fail_count block=$block_count"
   if [[ ${#pr_urls[@]} -gt 0 ]]; then
