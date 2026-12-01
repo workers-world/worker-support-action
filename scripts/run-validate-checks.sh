@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Same checks as validate.yml "Check scripts and workflows" (box-test / npm test).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+test -x bump-compat-date/bump-worker-compat-date.sh
+test -x bump-cloudflare-dependencies/bump-cloudflare-npm-deps.sh
+test -f release/resolve-release-branch.sh
+bash -n release/resolve-release-branch.sh
+bash release/test-resolve-release-branch.sh
+test -f bump-cloudflare-dependencies/cloudflare-npm-deps.allowlist
+test -f bump-cloudflare-dependencies/.bump-cloudflare-npm-deps-lib.mjs
+test -f config-drift-check/check-config-drift-remote.sh
+test -x secret-scan/scan-secrets.sh
+bash -n bump-compat-date/bump-worker-compat-date.sh
+bash -n bump-cloudflare-dependencies/bump-cloudflare-npm-deps.sh
+bash bump-cloudflare-dependencies/test-bump-cloudflare-npm-deps-lib.sh
+bash bump-cloudflare-dependencies/test-fanout-batch.sh
+bash -n config-drift-check/check-config-drift-remote.sh
+bash -n secret-scan/scan-secrets.sh
+python3 -m py_compile secret-scan/scan-secrets.py
+python3 -m py_compile pr-branch-cleanup/clean-stale-pr-branches.py
+test -f pr-branch-cleanup/pr-branch-cleanup.allowlist
+test -f pr-branch-cleanup/exclude-pr-branch-cleanup.txt
+test -f .github/workflows/bump-compat-date.yml
+test -f .github/workflows/bump-cloudflare-deps.yml
+test -f .github/workflows/config-drift.yml
+test -f .github/workflows/secret-scan.yml
+test -f .github/workflows/clean-stale-pr-branches.yml
+test -f .github/workflows/vuln-scan.yml
+test -f .github/workflows/tag-release.yml
+node -e "const v=require('./package.json').version; if(!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(String(v))) { console.error('package.json version 须为 X.Y.Z，当前: '+v); process.exit(1); }"
+node -e "const m=require('./.ww-repo.json'); if(m.type!=='action') { console.error('.ww-repo.json type 应为 action，当前: '+m.type); process.exit(1); }"
+test -x vuln-scan/bump-vulnerable-npm-deps.sh
+test -f vuln-scan/.vuln-scan-lib.mjs
+test -f vuln-scan/fixtures/vuln-shape/osv-results.json
+bash -n vuln-scan/bump-vulnerable-npm-deps.sh
+bash vuln-scan/test-vuln-scan-lib.sh
+test -f secret-scan/gitleaks.toml
+
+echo "run-validate-checks: ok"
