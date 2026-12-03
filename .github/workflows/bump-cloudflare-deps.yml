@@ -41,6 +41,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GHA_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.GHA_TOKEN }}
+          FANOUT_BATCH_SIZE: "6"
+          FANOUT_BATCH_MIN_WAIT_SECONDS: "180"
+          FANOUT_BATCH_MAX_WAIT_SECONDS: "1200"
+          FANOUT_WAIT_FOR_CHECKS: "1"
         run: |
           set -euo pipefail
           if [[ -z "${GH_TOKEN}" ]]; then
@@ -82,7 +86,11 @@ jobs:
           echo "## bump-cloudflare-deps summary" >> "$GITHUB_STEP_SUMMARY"
           if [[ -f bump-cloudflare-deps.log ]]; then
             echo "### Skipped / blocked" >> "$GITHUB_STEP_SUMMARY"
-            grep -E '^(SKIP |BLOCK |BLOCK_REASON |GATE_N1 |SUPERSEDE_|remote summary:|remote close-superseded:)' bump-cloudflare-deps.log >> "$GITHUB_STEP_SUMMARY" || echo "(none)" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Fanout batches" >> "$GITHUB_STEP_SUMMARY"
+            grep -E '^(FANOUT_|remote summary:|remote close-superseded:)' bump-cloudflare-deps.log >> "$GITHUB_STEP_SUMMARY" || echo "(no fanout lines)" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Skipped / blocked" >> "$GITHUB_STEP_SUMMARY"
+            grep -E '^(SKIP |BLOCK |BLOCK_REASON |GATE_N1 |SUPERSEDE_)' bump-cloudflare-deps.log >> "$GITHUB_STEP_SUMMARY" || echo "(none)" >> "$GITHUB_STEP_SUMMARY"
             echo "" >> "$GITHUB_STEP_SUMMARY"
             echo "### Log tail" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"

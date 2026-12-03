@@ -58,6 +58,7 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 - 其它 allowlist 包：默认 `npm latest`，但**无 peer 信息时不跨 major**，除非行内带 `allowMajor`（如 `wrangler`）。
 - 开 PR 前：`update_lockfile` 必须成功（默认禁止 package.json-only；仅 `--allow-package-json-only` 可恢复旧行为）；随后 `npm ci`（或 pnpm/yarn 等价）及存在的 `check` / `test` / `lint` 脚本。
 - fixture / 单测：`bump-cloudflare-dependencies/test-bump-cloudflare-npm-deps-lib.sh`（counter / lib-newbook / invest-rss 等历史形态）。
+- 全 org 开 PR 时默认**分批扇出**（`fanout-batch-lib.sh`）：每批最多 6 个 PR（`FANOUT_BATCH_SIZE`），批间至少等待 180s（`FANOUT_BATCH_MIN_WAIT_SECONDS`），并可选轮询上一批 PR 的 checks（`FANOUT_WAIT_FOR_CHECKS=1`）。`--repo` 单仓不受影响。单测：`test-fanout-batch.sh`。
 
 **vuln-scan（CVE 漏洞扫描 + 自动修复）**
 
