@@ -6,7 +6,7 @@ name: Vulnerable npm deps scan
 
 on:
   schedule:
-    - cron: "0 5 * * 3"   # 每周三 05:00 UTC（错开周一的 bump-cloudflare-deps）
+    - cron: "0 5 * * WED"   # 每周三 05:00 UTC（错开周一的 bump-cloudflare-deps）
   workflow_dispatch:
     inputs:
       repo:

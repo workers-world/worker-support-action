@@ -4,7 +4,7 @@ name: Clean stale PR branches
 
 on:
   schedule:
-    - cron: "30 4 * * 1"   # 每周一 04:30 UTC（在 bump/deps 之前）
+    - cron: "30 4 * * MON"   # 每周一 04:30 UTC（在 bump/deps 之前）
   workflow_dispatch:
     inputs:
       dry_run:
