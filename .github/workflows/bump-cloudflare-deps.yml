@@ -6,7 +6,7 @@ name: Bump Cloudflare npm deps
 
 on:
   schedule:
-    - cron: "0 5 * * 1"   # 每周一 05:00 UTC
+    - cron: "0 5 * * MON"   # 每周一 05:00 UTC
   workflow_dispatch:
     inputs:
       repo:
