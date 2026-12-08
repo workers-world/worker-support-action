@@ -4,6 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$SCRIPT_DIR/bump-worker-compat-date.sh"
+WORKFLOW="$(cd "$SCRIPT_DIR/.." && pwd)/.github/workflows/config-drift.yml"
 
 assert_contains() {
   local needle="$1" msg="$2" file="${3:-$SCRIPT}"
@@ -29,20 +30,14 @@ assert_contains "INCOMPLETE: gh repo list failed" "must fail when gh repo list f
 assert_contains "INCOMPLETE: clone_skip=" "must emit INCOMPLETE on clone SKIP"
 assert_contains "clone-skipped (listed" "must report clone-skipped in remote check summary"
 assert_contains "return 2" "incomplete coverage must exit 2 (not stale-only 1)"
-WORKFLOW="$(cd "$SCRIPT_DIR/.." && pwd)/.github/workflows/config-drift.yml"
+# Pin the real decision branch in run_check_remote (not a reimplemented fixture).
+assert_contains 'if [[ "$clone_skip_count" -gt 0 ]]; then' "must gate incomplete on clone_skip_count > 0"
 assert_contains "INCOMPLETE:" "workflow must gate on INCOMPLETE as well as clone SKIP" "$WORKFLOW"
 
-# Fixture: coverage incomplete decision for compat remote check.
-coverage_incomplete() {
-  local clone_skip_count="$1"
-  if [[ "$clone_skip_count" -gt 0 ]]; then
-    echo 1
-  else
-    echo 0
-  fi
-}
-
-assert_eq "$(coverage_incomplete 1)" "1" "any clone SKIP => incomplete"
-assert_eq "$(coverage_incomplete 0)" "0" "no clone SKIP => complete"
+# Same sed regexes as .github/workflows/config-drift.yml compat summary fallback.
+sample='remote check: 12 repos, 3 stale, 2 clone-skipped (listed 74, threshold=2025-11-08)'
+assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$sample")" "12" "workflow remote checked parser"
+assert_eq "$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$sample")" "74" "workflow remote listed parser"
+assert_eq "$(sed -n 's/.* \([0-9]*\) clone-skipped.*/\1/p' <<<"$sample")" "2" "workflow remote clone-skipped parser"
 
 echo "test-bump-worker-compat-date-check-remote: ok"
