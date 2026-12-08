@@ -29,13 +29,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
           TEMPLATES_ROOT: ${{ github.workspace }}/templates-src/templates
-        run: bash config-drift-check/check-config-drift-remote.sh | tee config-drift.log
+        run: |
+          set -euo pipefail
+          bash config-drift-check/check-config-drift-remote.sh | tee config-drift.log
 
       - name: Check stale compatibility_date (remote org repos)
         env:
           GH_TOKEN: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
           TEMPLATES_ROOT: ${{ github.workspace }}/templates-src/templates
-        run: bash bump-compat-date/bump-worker-compat-date.sh --check --max-age-days 30 --remote --create-issue | tee -a config-drift.log
+        run: |
+          set -euo pipefail
+          bash bump-compat-date/bump-worker-compat-date.sh --check --max-age-days 30 --remote --create-issue | tee -a config-drift.log
 
       - name: Summary
         if: always()
@@ -47,14 +51,57 @@ jobs:
             echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Prepare notify failure body
+        id: notify_fail
+        if: failure()
+        run: |
+          set -euo pipefail
+          skip=0
+          checked=0
+          drifted=0
+          listed=0
+          subject_kind="失败"
+          if [[ -f config-drift.log ]]; then
+            if grep -qE 'SKIP .+clone failed|INCOMPLETE:' config-drift.log; then
+              subject_kind="部分失败"
+            fi
+            # Prefer the drift-check summary line when present.
+            summary_line="$(grep -E '^checked [0-9]+ repos,' config-drift.log | tail -1 || true)"
+            if [[ -n "$summary_line" ]]; then
+              checked="$(sed -n 's/^checked \([0-9]*\) repos,.*/\1/p' <<<"$summary_line")"
+              drifted="$(sed -n 's/^checked [0-9]* repos, \([0-9]*\) drifted.*/\1/p' <<<"$summary_line")"
+              skip="$(sed -n 's/.* \([0-9]*\) clone-skipped.*/\1/p' <<<"$summary_line")"
+              listed="$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$summary_line")"
+            else
+              skip="$(grep -cE 'SKIP .+clone failed' config-drift.log || true)"
+            fi
+          fi
+          : "${checked:=0}"
+          : "${drifted:=0}"
+          : "${skip:=0}"
+          : "${listed:=0}"
+          echo "subject=worker-support: config-drift ${subject_kind}" >> "$GITHUB_OUTPUT"
+          delim="notify_fail_body_${RANDOM}_${RANDOM}_${RANDOM}"
+          {
+            printf 'body<<%s\n' "$delim"
+            echo "Workflow: ${{ github.workflow }}"
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "SKIP(clone failed)=$skip checked=$checked drifted=$drifted listed=$listed"
+            echo
+            if [[ -f config-drift.log ]]; then
+              tail -120 config-drift.log
+            else
+              echo '(config-drift.log missing — see Actions run log and Summary step)'
+            fi
+            printf '%s\n' "$delim"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Notify on failure
         if: failure()
         uses: workers-world/action-notify-email@v1
         with:
-          subject: "worker-support: config-drift 失败"
-          body: |
-            Workflow: ${{ github.workflow }}
-            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          subject: ${{ steps.notify_fail.outputs.subject }}
+          body: ${{ steps.notify_fail.outputs.body }}
           dedup-key: config-drift-fail-${{ github.run_id }}
           fail-on-error: false
         env:
@@ -70,6 +117,12 @@ jobs:
           {
             printf 'body<<%s\n' "$delim"
             if [[ -f config-drift.log ]]; then
+              # success 路径仅在无 clone 失败且覆盖完整时到达；正文带上计数便于审计。
+              summary_line="$(grep -E '^checked [0-9]+ repos,' config-drift.log | tail -1 || true)"
+              if [[ -n "$summary_line" ]]; then
+                echo "$summary_line"
+                echo
+              fi
               tail -120 config-drift.log
             else
               echo '(config-drift.log missing — see Actions run log and Summary step)'

@@ -28,6 +28,7 @@ bash -n bump-cloudflare-dependencies/bump-cloudflare-npm-deps.sh
 bash bump-cloudflare-dependencies/test-bump-cloudflare-npm-deps-lib.sh
 bash bump-cloudflare-dependencies/test-fanout-batch.sh
 bash -n config-drift-check/check-config-drift-remote.sh
+bash config-drift-check/test-check-config-drift-remote.sh
 bash -n secret-scan/scan-secrets.sh
 maybe_py_compile secret-scan/scan-secrets.py
 maybe_py_compile pr-branch-cleanup/clean-stale-pr-branches.py
