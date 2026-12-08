@@ -35,41 +35,14 @@ jobs:
 
       # pipefail 保留脚本真实失败（含 compat 的 clone SKIP / INCOMPLETE）。
       # stale findings 本身 exit 0（与 drift 对称：开 issue / 「完成」）。
+      # 不再用「exit 1 = stale 可放行」的 workflow 兜底——脚本契约已改。
       - name: Check stale compatibility_date (remote org repos)
         env:
           GH_TOKEN: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
           TEMPLATES_ROOT: ${{ github.workspace }}/templates-src/templates
         run: |
-          set -uo pipefail
-          # Stale findings open issues and historically did not fail this job
-          # (tee without pipefail masked exit 1). Preserve that: fail only on
-          # incomplete clone coverage (SKIP) or unexpected non-0/1 exits.
-          set +e
+          set -euo pipefail
           bash bump-compat-date/bump-worker-compat-date.sh --check --max-age-days 30 --remote --create-issue | tee -a config-drift.log
-          compat_rc=${PIPESTATUS[0]}
-          set -e
-          if grep -qE 'SKIP .+clone failed' config-drift.log; then
-            echo "compat leg: clone SKIP detected — incomplete coverage" >&2
-            exit 1
-          fi
-          # Require a nonzero completion line so early-exit 1 (missing meta / bad
-          # args) and empty/failed gh repo list (prints "remote check: 0 repos")
-          # are not mistaken for a successful scan / "stale found".
-          compat_summary="$(grep -E '^remote check: [0-9]+ repos,' config-drift.log | tail -1 || true)"
-          if [[ -z "$compat_summary" ]]; then
-            echo "compat leg: missing 'remote check:' completion line (rc=$compat_rc)" >&2
-            exit 1
-          fi
-          compat_repos="$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_summary")"
-          : "${compat_repos:=0}"
-          if [[ "$compat_repos" -eq 0 ]]; then
-            echo "INCOMPLETE: compat remote check reported 0 repos ($compat_summary)" | tee -a config-drift.log >&2
-            exit 1
-          fi
-          if [[ $compat_rc -ne 0 && $compat_rc -ne 1 ]]; then
-            echo "compat leg: unexpected exit $compat_rc" >&2
-            exit "$compat_rc"
-          fi
 
       - name: Fail job if coverage incomplete
         if: success()
