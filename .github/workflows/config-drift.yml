@@ -29,13 +29,74 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
           TEMPLATES_ROOT: ${{ github.workspace }}/templates-src/templates
-        run: bash config-drift-check/check-config-drift-remote.sh | tee config-drift.log
+        run: |
+          set -euo pipefail
+          bash config-drift-check/check-config-drift-remote.sh | tee config-drift.log
 
       - name: Check stale compatibility_date (remote org repos)
         env:
           GH_TOKEN: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
           TEMPLATES_ROOT: ${{ github.workspace }}/templates-src/templates
-        run: bash bump-compat-date/bump-worker-compat-date.sh --check --max-age-days 30 --remote --create-issue | tee -a config-drift.log
+        run: |
+          set -uo pipefail
+          # Stale findings open issues and historically did not fail this job
+          # (tee without pipefail masked exit 1). Preserve that: fail only on
+          # incomplete clone coverage (SKIP) or unexpected non-0/1 exits.
+          set +e
+          bash bump-compat-date/bump-worker-compat-date.sh --check --max-age-days 30 --remote --create-issue | tee -a config-drift.log
+          compat_rc=${PIPESTATUS[0]}
+          set -e
+          if grep -qE 'SKIP .+clone failed' config-drift.log; then
+            echo "compat leg: clone SKIP detected — incomplete coverage" >&2
+            exit 1
+          fi
+          # Require a nonzero completion line so early-exit 1 (missing meta / bad
+          # args) and empty/failed gh repo list (prints "remote check: 0 repos")
+          # are not mistaken for a successful scan / "stale found".
+          compat_summary="$(grep -E '^remote check: [0-9]+ repos,' config-drift.log | tail -1 || true)"
+          if [[ -z "$compat_summary" ]]; then
+            echo "compat leg: missing 'remote check:' completion line (rc=$compat_rc)" >&2
+            exit 1
+          fi
+          compat_repos="$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_summary")"
+          : "${compat_repos:=0}"
+          if [[ "$compat_repos" -eq 0 ]]; then
+            echo "INCOMPLETE: compat remote check reported 0 repos ($compat_summary)" | tee -a config-drift.log >&2
+            exit 1
+          fi
+          if [[ $compat_rc -ne 0 && $compat_rc -ne 1 ]]; then
+            echo "compat leg: unexpected exit $compat_rc" >&2
+            exit "$compat_rc"
+          fi
+
+      - name: Fail job if coverage incomplete
+        if: success()
+        run: |
+          set -euo pipefail
+          # Defense in depth: any SKIP …: clone failed, or empty listing, must
+          # not reach success → 「完成」.
+          if [[ ! -f config-drift.log ]]; then
+            echo "missing config-drift.log" >&2
+            exit 1
+          fi
+          if grep -qE 'SKIP .+clone failed|INCOMPLETE:' config-drift.log; then
+            echo "INCOMPLETE coverage: log contains SKIP/INCOMPLETE" >&2
+            grep -E 'SKIP .+clone failed|INCOMPLETE:' config-drift.log | head -50 >&2 || true
+            exit 1
+          fi
+          summary_line="$(grep -E '^checked [0-9]+ repos,' config-drift.log | tail -1 || true)"
+          if [[ -z "$summary_line" ]]; then
+            echo "missing drift summary line" >&2
+            exit 1
+          fi
+          listed="$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$summary_line")"
+          checked="$(sed -n 's/^checked \([0-9]*\) repos,.*/\1/p' <<<"$summary_line")"
+          : "${listed:=0}"
+          : "${checked:=0}"
+          if [[ "$listed" -eq 0 || "$checked" -eq 0 ]]; then
+            echo "INCOMPLETE coverage: checked=$checked listed=$listed" >&2
+            exit 1
+          fi
 
       - name: Summary
         if: always()
@@ -47,14 +108,55 @@ jobs:
             echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Prepare notify failure body
+        id: notify_fail
+        if: failure()
+        run: |
+          set -euo pipefail
+          skip=0
+          checked=0
+          drifted=0
+          listed=0
+          subject_kind="失败"
+          if [[ -f config-drift.log ]]; then
+            if grep -qE 'SKIP .+clone failed|INCOMPLETE:' config-drift.log; then
+              subject_kind="部分失败"
+            fi
+            # Total clone SKIPs across both legs (drift summary alone can miss compat SKIPs).
+            skip="$(grep -cE 'SKIP .+clone failed' config-drift.log || true)"
+            summary_line="$(grep -E '^checked [0-9]+ repos,' config-drift.log | tail -1 || true)"
+            if [[ -n "$summary_line" ]]; then
+              checked="$(sed -n 's/^checked \([0-9]*\) repos,.*/\1/p' <<<"$summary_line")"
+              drifted="$(sed -n 's/^checked [0-9]* repos, \([0-9]*\) drifted.*/\1/p' <<<"$summary_line")"
+              listed="$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$summary_line")"
+            fi
+          fi
+          : "${checked:=0}"
+          : "${drifted:=0}"
+          : "${skip:=0}"
+          : "${listed:=0}"
+          echo "subject=worker-support: config-drift ${subject_kind}" >> "$GITHUB_OUTPUT"
+          delim="notify_fail_body_${RANDOM}_${RANDOM}_${RANDOM}"
+          {
+            printf 'body<<%s\n' "$delim"
+            echo "Workflow: ${{ github.workflow }}"
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "SKIP(clone failed)=$skip checked=$checked drifted=$drifted listed=$listed"
+            echo
+            if [[ -f config-drift.log ]]; then
+              tail -120 config-drift.log
+            else
+              echo '(config-drift.log missing — see Actions run log and Summary step)'
+            fi
+            printf '%s\n' "$delim"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Notify on failure
         if: failure()
         uses: workers-world/action-notify-email@v1
         with:
-          subject: "worker-support: config-drift 失败"
-          body: |
-            Workflow: ${{ github.workflow }}
-            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          subject: ${{ steps.notify_fail.outputs.subject }}
+          body: ${{ steps.notify_fail.outputs.body }}
           dedup-key: config-drift-fail-${{ github.run_id }}
           fail-on-error: false
         env:
@@ -66,10 +168,16 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
+          # Reached only when prior steps succeeded and the clone-SKIP gate passed.
           delim="notify_body_${RANDOM}_${RANDOM}_${RANDOM}"
           {
             printf 'body<<%s\n' "$delim"
             if [[ -f config-drift.log ]]; then
+              summary_line="$(grep -E '^checked [0-9]+ repos,' config-drift.log | tail -1 || true)"
+              if [[ -n "$summary_line" ]]; then
+                echo "$summary_line"
+                echo
+              fi
               tail -120 config-drift.log
             else
               echo '(config-drift.log missing — see Actions run log and Summary step)'
