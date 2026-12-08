@@ -34,14 +34,10 @@ assert_contains 'INCOMPLETE: gh repo list returned 0 repos' "must refuse empty o
 assert_contains 'checked $REPO_COUNT repos, $DRIFT_COUNT drifted, $CLONE_SKIP_COUNT clone-skipped (listed $LISTED_COUNT' \
   "summary line must match workflow parsers"
 assert_contains 'SKIP .+clone failed|INCOMPLETE:' "workflow must gate on clone SKIP or INCOMPLETE" "$WORKFLOW"
-assert_contains 'remote check: [0-9]+ repos,' "workflow must require compat completion line" "$WORKFLOW"
+# Non-zero only: gh list failure prints "remote check: 0 repos," which must not pass.
+assert_contains 'remote check: [1-9][0-9]* repos,' "workflow must require non-zero compat completion line" "$WORKFLOW"
+assert_contains 'compat remote check repos=0' "gate must refuse compat 0-repos completion" "$WORKFLOW"
 assert_contains 'remote check reported 0 repos' "workflow must reject compat remote check: 0 repos" "$WORKFLOW"
-
-# Same sed as workflow compat_repos parser.
-compat_sample='remote check: 45 repos, 12 stale (threshold=2026-11-07)'
-assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_sample")" "45" "workflow compat repos parser"
-compat_zero='remote check: 0 repos, 0 stale (threshold=2026-11-07)'
-assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_zero")" "0" "workflow compat zero-repos parser"
 
 # Fixture: coverage incomplete decision (mirrors script condition).
 coverage_incomplete() {
@@ -64,5 +60,19 @@ assert_eq "$(sed -n 's/^checked \([0-9]*\) repos,.*/\1/p' <<<"$sample")" "16" "w
 assert_eq "$(sed -n 's/^checked [0-9]* repos, \([0-9]*\) drifted.*/\1/p' <<<"$sample")" "1" "workflow drifted parser"
 assert_eq "$(sed -n 's/.* \([0-9]*\) clone-skipped.*/\1/p' <<<"$sample")" "58" "workflow clone-skipped parser"
 assert_eq "$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$sample")" "74" "workflow listed parser"
+
+# Compat completion: 0 repos must fail the non-zero regex; >0 must pass.
+compat_zero='remote check: 0 repos, 0 stale (threshold=2025-01-01)'
+compat_ok='remote check: 12 repos, 1 stale (threshold=2025-01-01)'
+if echo "$compat_zero" | grep -qE '^remote check: [1-9][0-9]* repos,'; then
+  echo "FAIL: zero-repos completion must not match non-zero regex" >&2
+  exit 1
+fi
+if ! echo "$compat_ok" | grep -qE '^remote check: [1-9][0-9]* repos,'; then
+  echo "FAIL: non-zero completion must match non-zero regex" >&2
+  exit 1
+fi
+assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_zero")" "0" "compat repos parser (0)"
+assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_ok")" "12" "compat repos parser (12)"
 
 echo "test-check-config-drift-remote: ok"
