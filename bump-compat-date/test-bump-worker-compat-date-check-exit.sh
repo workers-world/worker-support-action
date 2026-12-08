@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Assert --check contracts: polarity of check_worker_dir + exit 0 on findings;
-# remote check fails on clone SKIP / listed=0 / checked=0 / INCOMPLETE.
+# remote check fails on clone SKIP / listed=0 / checked=0 / INCOMPLETE;
+# workflow keeps log gates so residual SKIP cannot success→「完成」.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$SCRIPT_DIR/bump-worker-compat-date.sh"
+WORKFLOW="$(cd "$SCRIPT_DIR/.." && pwd)/.github/workflows/config-drift.yml"
 
 assert_contains() {
-  local needle="$1" msg="$2"
-  if ! grep -qF -- "$needle" "$SCRIPT"; then
+  local needle="$1" msg="$2" file="${3:-$SCRIPT}"
+  if ! grep -qF -- "$needle" "$file"; then
     echo "FAIL: $msg (missing: $needle)" >&2
     exit 1
   fi
@@ -28,16 +30,30 @@ assert_contains "same contract as check-config-drift-remote.sh" \
   "must document exit-0-on-findings symmetry with drift"
 assert_contains "if ! check_worker_dir" \
   "call sites must invert check_worker_dir (exit 1 = stale)"
-assert_contains "INCOMPLETE:" \
+assert_contains "INCOMPLETE: clone_skip=" \
   "remote check must emit INCOMPLETE on clone coverage failure"
 assert_contains "clone_skip_count" \
   "remote check must count clone SKIP"
+assert_contains "coverage_incomplete" \
+  "remote check must gate exit on incomplete coverage"
 assert_contains 'gh repo list workers-world failed' \
   "must fail hard when gh repo list fails"
 assert_contains 'listed=0' \
   "must refuse empty org listing"
 assert_contains 'repo_count -eq 0' \
   "must refuse remote check: 0 repos (zero participating coverage)"
+
+# Workflow must keep a log gate so clone SKIP cannot success→「完成」.
+assert_contains 'SKIP .+clone failed' "workflow must gate/fail on any clone SKIP" "$WORKFLOW"
+assert_contains 'remote check: [0-9]+ repos,' "workflow must require compat completion line" "$WORKFLOW"
+assert_contains 'remote check reported 0 repos' "workflow must reject compat remote check: 0 repos" "$WORKFLOW"
+assert_contains 'Fail job if coverage incomplete' "workflow must keep defense-in-depth coverage gate" "$WORKFLOW"
+
+# Same sed as workflow compat_repos parser (summary may include clone-skipped).
+compat_sample='remote check: 45 repos, 12 stale, 0 clone-skipped (listed 74, threshold=2026-11-07)'
+assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_sample")" "45" "workflow compat repos parser"
+compat_zero='remote check: 0 repos, 0 stale, 0 clone-skipped (listed 0, threshold=2026-11-07)'
+assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_zero")" "0" "workflow compat zero-repos parser"
 
 # Polarity of check_worker_dir return vs accumulation (stand-in of real contract).
 check_worker_dir_mimic() {

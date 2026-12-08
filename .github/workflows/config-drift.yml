@@ -36,6 +36,8 @@ jobs:
       # pipefail 保留脚本真实失败（含 compat 的 clone SKIP / INCOMPLETE）。
       # stale findings 本身 exit 0（与 drift 对称：开 issue / 「完成」）。
       # 不再用「exit 1 = stale 可放行」的 workflow 兜底——脚本契约已改。
+      # 额外 log gate：任一 SKIP …: clone failed / missing remote check / 0 repos
+      # 仍不得 success→「完成」。
       - name: Check stale compatibility_date (remote org repos)
         env:
           GH_TOKEN: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
@@ -43,6 +45,23 @@ jobs:
         run: |
           set -euo pipefail
           bash bump-compat-date/bump-worker-compat-date.sh --check --max-age-days 30 --remote --create-issue | tee -a config-drift.log
+          # Defense in depth: script should already exit 1 on clone SKIP; still
+          # refuse success→「完成」 if the log shows incomplete compat coverage.
+          if grep -qE 'SKIP .+clone failed' config-drift.log; then
+            echo "compat leg: clone SKIP detected — incomplete coverage" >&2
+            exit 1
+          fi
+          compat_summary="$(grep -E '^remote check: [0-9]+ repos,' config-drift.log | tail -1 || true)"
+          if [[ -z "$compat_summary" ]]; then
+            echo "compat leg: missing 'remote check:' completion line" >&2
+            exit 1
+          fi
+          compat_repos="$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_summary")"
+          : "${compat_repos:=0}"
+          if [[ "$compat_repos" -eq 0 ]]; then
+            echo "INCOMPLETE: compat remote check reported 0 repos ($compat_summary)" | tee -a config-drift.log >&2
+            exit 1
+          fi
 
       - name: Fail job if coverage incomplete
         if: success()
