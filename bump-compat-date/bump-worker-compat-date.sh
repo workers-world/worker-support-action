@@ -137,7 +137,9 @@ compat_participates() {
   local rc=0
   node "$META_CLI" participates config "$dir" || rc=$?
   if [[ $rc -eq 2 ]]; then
-    echo "META-ERROR $name: .ww-repo.json 非法（修复后再跑）" >&2
+    # stdout so tee config-drift.log / failure mail capture META-ERROR
+    # (same visibility contract as drift's META-ERROR / INCOMPLETE lines).
+    echo "META-ERROR $name: .ww-repo.json 非法（修复后再跑）"
     return 1
   fi
   return $rc
@@ -464,7 +466,8 @@ $(printf '%s\n' "${stale_lines[@]}")" \
 run_check_remote() {
   local workdir stale_count=0 repo_count=0 listed_count=0 clone_skip_count=0
   local -a stale_lines=()
-  local clone_skip_report=""
+  local -a repo_names=()
+  local clone_skip_report="" list_out="" name=""
   workdir="$(mktemp -d)"
   trap 'cleanup_workdir "$workdir"' RETURN
   local threshold
@@ -473,8 +476,24 @@ run_check_remote() {
   ensure_gh_git_auth
   ensure_git_identity
 
-  for name in $(gh repo list workers-world --json name --jq '.[].name' --limit 200); do
-    listed_count=$((listed_count + 1))
+  # Capture listing exit status explicitly: `for x in $(gh …)` with set -e does not
+  # fail the script when gh fails / returns empty, which would otherwise report
+  # success with checked=0 / listed=0 (false 「完成」). Same contract as drift.
+  if ! list_out="$(gh repo list workers-world --json name --jq '.[].name' --limit 200)"; then
+    echo "FAIL: gh repo list workers-world failed"
+    return 1
+  fi
+  while IFS= read -r name; do
+    [[ -n "$name" ]] && repo_names+=("$name")
+  done <<< "$list_out"
+  listed_count=${#repo_names[@]}
+  if [[ $listed_count -eq 0 ]]; then
+    echo "remote check: 0 repos, 0 stale, 0 clone-skipped (listed 0, threshold=$threshold)"
+    echo "INCOMPLETE: listed=0 (empty org listing — refusing to report success)"
+    return 1
+  fi
+
+  for name in "${repo_names[@]}"; do
     clone_org_repo "$name" "$workdir/$name" shallow 2>/dev/null || {
       echo "SKIP $name: clone failed"
       clone_skip_count=$((clone_skip_count + 1))
@@ -495,10 +514,12 @@ run_check_remote() {
 
   echo "remote check: $repo_count repos, $stale_count stale, $clone_skip_count clone-skipped (listed $listed_count, threshold=$threshold)"
 
-  # clone SKIP、空列表、或 listed>0 却 0 个参与仓（坏 meta / 全被过滤）均视为残缺，
-  # 不得报「完成」。不用 listed>checked（compat 会过滤非 worker，与 drift 计数语义不同）。
+  # Gate beyond clone_skip alone: listed=0 is refused above; checked=0
+  # (corrupt/empty repo-meta → every compat_participates continue) must not 「完成」.
+  # Unlike drift, do NOT use repo_count < listed_count — non-participants are
+  # expected after the meta filter; only zero participating coverage is fatal.
   local coverage_incomplete=0
-  if [[ $clone_skip_count -gt 0 ]] || [[ $listed_count -eq 0 ]] || [[ $repo_count -eq 0 ]]; then
+  if [[ $clone_skip_count -gt 0 ]] || [[ $repo_count -eq 0 ]]; then
     coverage_incomplete=1
   fi
 
@@ -528,7 +549,7 @@ $(printf '%s\n' "${stale_lines[@]}")" \
 
   # Findings are reported via stdout / --create-issue. Do not fail the check on
   # stale_count>0 — same contract as check-config-drift-remote.sh (drift found → 0).
-  # Clone SKIP / incomplete coverage returns 1 above (job 「失败」/「部分失败」).
+  # Clone SKIP / listed=0 / checked=0 returns 1 above (job 「失败」/「部分失败」).
   return 0
 }
 
