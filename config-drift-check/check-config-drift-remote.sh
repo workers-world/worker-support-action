@@ -44,8 +44,25 @@ LISTED_COUNT=0
 CLONE_SKIP_COUNT=0
 CLONE_SKIP_REPORT=""
 
-for name in $(gh repo list workers-world --json name --jq '.[].name' --limit 200); do
-  LISTED_COUNT=$((LISTED_COUNT + 1))
+# Capture listing exit status explicitly: `for x in $(gh …)` with set -e does not
+# fail the script when gh fails / returns empty, which would otherwise report success
+# with checked=0 / listed=0 (false 「完成」).
+list_out=""
+if ! list_out="$(gh repo list workers-world --json name --jq '.[].name' --limit 200)"; then
+  echo "FAIL: gh repo list workers-world failed" >&2
+  exit 1
+fi
+REPO_NAMES=()
+while IFS= read -r name; do
+  [[ -n "$name" ]] && REPO_NAMES+=("$name")
+done <<< "$list_out"
+LISTED_COUNT=${#REPO_NAMES[@]}
+if [[ $LISTED_COUNT -eq 0 ]]; then
+  echo "INCOMPLETE: listed=0 (empty org listing — refusing to report success)"
+  exit 1
+fi
+
+for name in "${REPO_NAMES[@]}"; do
   clone_err="$WORKDIR/${name}.clone.err"
   if ! git clone --depth 1 --quiet "https://github.com/workers-world/$name.git" "$WORKDIR/$name" 2>"$clone_err"; then
     reason="$(tr '\n' ' ' <"$clone_err" | sed 's/[[:space:]]\+/ /g' | head -c 240)"
@@ -109,7 +126,7 @@ done
 echo "checked $REPO_COUNT repos, $DRIFT_COUNT drifted, $CLONE_SKIP_COUNT clone-skipped (listed $LISTED_COUNT, as-of $AS_OF)"
 
 coverage_incomplete=0
-if [[ $CLONE_SKIP_COUNT -gt 0 ]] || { [[ $LISTED_COUNT -gt 0 ]] && [[ $REPO_COUNT -lt $LISTED_COUNT ]]; }; then
+if [[ $LISTED_COUNT -eq 0 ]] || [[ $CLONE_SKIP_COUNT -gt 0 ]] || [[ $REPO_COUNT -lt $LISTED_COUNT ]]; then
   coverage_incomplete=1
 fi
 
