@@ -41,13 +41,13 @@ jobs:
           set -uo pipefail
           # Stale findings open issues and historically did not fail this job
           # (tee without pipefail masked exit 1). Preserve that: fail only on
-          # incomplete clone coverage (SKIP) or unexpected non-0/1 exits.
+          # incomplete clone coverage (SKIP / INCOMPLETE / exit≠0|1) or unexpected exits.
           set +e
           bash bump-compat-date/bump-worker-compat-date.sh --check --max-age-days 30 --remote --create-issue | tee -a config-drift.log
           compat_rc=${PIPESTATUS[0]}
           set -e
-          if grep -qE 'SKIP .+clone failed' config-drift.log; then
-            echo "compat leg: clone SKIP detected — incomplete coverage" >&2
+          if grep -qE 'SKIP .+clone failed|INCOMPLETE:' config-drift.log; then
+            echo "compat leg: incomplete coverage (clone SKIP or INCOMPLETE)" >&2
             exit 1
           fi
           # Require a nonzero completion line so early-exit 1 (missing meta / bad
@@ -124,11 +124,20 @@ jobs:
             fi
             # Total clone SKIPs across both legs (drift summary alone can miss compat SKIPs).
             skip="$(grep -cE 'SKIP .+clone failed' config-drift.log || true)"
+            # Prefer the drift-check summary line for checked/drifted/listed when present.
             summary_line="$(grep -E '^checked [0-9]+ repos,' config-drift.log | tail -1 || true)"
             if [[ -n "$summary_line" ]]; then
               checked="$(sed -n 's/^checked \([0-9]*\) repos,.*/\1/p' <<<"$summary_line")"
               drifted="$(sed -n 's/^checked [0-9]* repos, \([0-9]*\) drifted.*/\1/p' <<<"$summary_line")"
               listed="$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$summary_line")"
+            fi
+            # Fallback listed/checked from compat remote-check summary when drift line absent.
+            if [[ -z "${listed:-}" || "$listed" -eq 0 ]]; then
+              compat_line="$(grep -E '^remote check: ' config-drift.log | tail -1 || true)"
+              if [[ -n "$compat_line" ]]; then
+                listed="$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$compat_line")"
+                checked="$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_line")"
+              fi
             fi
           fi
           : "${checked:=0}"
@@ -168,7 +177,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          # Reached only when prior steps succeeded and the clone-SKIP gate passed.
+          # Reached only when prior steps succeeded and the clone-SKIP / INCOMPLETE gate passed.
           delim="notify_body_${RANDOM}_${RANDOM}_${RANDOM}"
           {
             printf 'body<<%s\n' "$delim"
@@ -176,6 +185,12 @@ jobs:
               summary_line="$(grep -E '^checked [0-9]+ repos,' config-drift.log | tail -1 || true)"
               if [[ -n "$summary_line" ]]; then
                 echo "$summary_line"
+              fi
+              compat_line="$(grep -E '^remote check: ' config-drift.log | tail -1 || true)"
+              if [[ -n "$compat_line" ]]; then
+                echo "$compat_line"
+              fi
+              if [[ -n "$summary_line" || -n "$compat_line" ]]; then
                 echo
               fi
               tail -120 config-drift.log

@@ -456,8 +456,12 @@ $(printf '%s\n' "${stale_lines[@]}")" \
 }
 
 run_check_remote() {
-  local workdir stale_count=0 repo_count=0
+  # 与 check-config-drift-remote 对齐：任一 clone SKIP 或 listing 失败/空时非零退出，
+  # 避免残缺 compat 扫描仍让 config-drift success→「完成」。
+  local workdir stale_count=0 repo_count=0 listed_count=0 clone_skip_count=0
   local -a stale_lines=()
+  local -a names=()
+  local list_out="" name
   workdir="$(mktemp -d)"
   trap 'cleanup_workdir "$workdir"' RETURN
   local threshold
@@ -466,9 +470,28 @@ run_check_remote() {
   ensure_gh_git_auth
   ensure_git_identity
 
-  for name in $(gh repo list workers-world --json name --jq '.[].name' --limit 200); do
+  if ! list_out="$(gh repo list workers-world --json name --jq '.[].name' --limit 200)"; then
+    # stdout so tee captures INCOMPLETE for workflow notify/gates.
+    echo "INCOMPLETE: gh repo list failed"
+    cleanup_workdir "$workdir"
+    # exit 2: incomplete (workflow treats only 0=clean / 1=stale-only as non-fatal)
+    return 2
+  fi
+  while IFS= read -r name; do
+    [[ -z "$name" ]] && continue
+    names+=("$name")
+  done <<<"$list_out"
+  listed_count=${#names[@]}
+  if [[ "$listed_count" -eq 0 ]]; then
+    echo "INCOMPLETE: empty org listing (listed=0)"
+    cleanup_workdir "$workdir"
+    return 2
+  fi
+
+  for name in "${names[@]}"; do
     clone_org_repo "$name" "$workdir/$name" shallow 2>/dev/null || {
       echo "SKIP $name: clone failed"
+      clone_skip_count=$((clone_skip_count + 1))
       continue
     }
     compat_participates "$workdir/$name" "$name" || continue
@@ -482,8 +505,15 @@ run_check_remote() {
     fi
   done
 
-  echo "remote check: $repo_count repos, $stale_count stale (threshold=$threshold)"
-  if [[ "$CREATE_ISSUE" -eq 1 && "$stale_count" -gt 0 && "${GH_TOKEN:-}" != "" ]] && command -v gh >/dev/null 2>&1; then
+  echo "remote check: $repo_count repos, $stale_count stale, $clone_skip_count clone-skipped (listed $listed_count, threshold=$threshold)"
+
+  local coverage_incomplete=0
+  if [[ "$clone_skip_count" -gt 0 ]]; then
+    coverage_incomplete=1
+  fi
+
+  # 残缺覆盖下不开 stale issue（避免假阳性清单）；完整覆盖才报告。
+  if [[ "$coverage_incomplete" -eq 0 && "$CREATE_ISSUE" -eq 1 && "$stale_count" -gt 0 && "${GH_TOKEN:-}" != "" ]] && command -v gh >/dev/null 2>&1; then
     gh issue create \
       --repo "$ISSUE_REPO" \
       --title "compat_date 过期：${stale_count} 个仓" \
@@ -495,6 +525,10 @@ $(printf '%s\n' "${stale_lines[@]}")" \
     echo "issue created (remote stale)"
   fi
   cleanup_workdir "$workdir"
+  if [[ "$coverage_incomplete" -eq 1 ]]; then
+    echo "INCOMPLETE: clone_skip=$clone_skip_count checked=$repo_count listed=$listed_count stale=$stale_count"
+    return 2
+  fi
   [[ "$stale_count" -eq 0 ]]
 }
 
