@@ -41,7 +41,9 @@ jobs:
           set -uo pipefail
           # Stale findings open issues and historically did not fail this job
           # (tee without pipefail masked exit 1). Preserve that: fail only on
-          # incomplete clone coverage (SKIP / INCOMPLETE / exit≠0|1) or unexpected exits.
+          # incomplete coverage (SKIP / INCOMPLETE / exit≠0|1) or unexpected exits.
+          # Failed/empty gh repo list has no SKIP lines — scripts emit INCOMPLETE
+          # and incomplete exits 2 so it is not masked as stale-only (1).
           set +e
           bash bump-compat-date/bump-worker-compat-date.sh --check --max-age-days 30 --remote --create-issue | tee -a config-drift.log
           compat_rc=${PIPESTATUS[0]}
