@@ -62,15 +62,17 @@ assert_eq "$(accumulate "" "2025-11-01")" "counted" "missing date must accumulat
 
 # Coverage incomplete decision (mirrors run_check_remote).
 coverage_incomplete() {
-  local clone_skip_count="$1"
-  if [[ $clone_skip_count -gt 0 ]]; then
+  local clone_skip_count="$1" listed_count="$2" repo_count="$3"
+  if [[ $clone_skip_count -gt 0 ]] || [[ $listed_count -eq 0 ]] || [[ $repo_count -eq 0 ]]; then
     echo 1
   else
     echo 0
   fi
 }
-assert_eq "$(coverage_incomplete 1)" "1" "any clone SKIP => incomplete"
-assert_eq "$(coverage_incomplete 0)" "0" "no clone SKIP => complete"
+assert_eq "$(coverage_incomplete 1 74 45)" "1" "any clone SKIP => incomplete"
+assert_eq "$(coverage_incomplete 0 74 45)" "0" "full participation => complete"
+assert_eq "$(coverage_incomplete 0 0 0)" "1" "empty gh list => incomplete"
+assert_eq "$(coverage_incomplete 0 74 0)" "1" "listed>0 but checked=0 => incomplete"
 
 # Call sites must not use the inverted-wrong polarity.
 if grep -nE 'if check_worker_dir ' "$SCRIPT" | grep -v 'if ! check_worker_dir'; then

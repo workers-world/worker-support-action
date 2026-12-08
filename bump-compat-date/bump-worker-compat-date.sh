@@ -495,8 +495,10 @@ run_check_remote() {
 
   echo "remote check: $repo_count repos, $stale_count stale, $clone_skip_count clone-skipped (listed $listed_count, threshold=$threshold)"
 
+  # clone SKIP、空列表、或 listed>0 却 0 个参与仓（坏 meta / 全被过滤）均视为残缺，
+  # 不得报「完成」。不用 listed>checked（compat 会过滤非 worker，与 drift 计数语义不同）。
   local coverage_incomplete=0
-  if [[ $clone_skip_count -gt 0 ]]; then
+  if [[ $clone_skip_count -gt 0 ]] || [[ $listed_count -eq 0 ]] || [[ $repo_count -eq 0 ]]; then
     coverage_incomplete=1
   fi
 
@@ -515,10 +517,11 @@ $(printf '%s\n' "${stale_lines[@]}")" \
   cleanup_workdir "$workdir"
 
   if [[ $coverage_incomplete -eq 1 ]]; then
-    echo "INCOMPLETE: clone_skip=$clone_skip_count checked=$repo_count listed=$listed_count stale=$stale_count" >&2
+    # stdout so workflow `tee` captures INCOMPLETE into config-drift.log / failure mail.
+    echo "INCOMPLETE: clone_skip=$clone_skip_count checked=$repo_count listed=$listed_count stale=$stale_count"
     if [[ -n "$clone_skip_report" ]]; then
-      echo "clone skip details:" >&2
-      printf '%s' "$clone_skip_report" >&2
+      echo "clone skip details:"
+      printf '%s' "$clone_skip_report"
     fi
     return 1
   fi
