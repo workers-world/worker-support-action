@@ -63,11 +63,16 @@ assert_eq "$(coverage_incomplete 0 74 74)" "0" "full clone coverage => complete"
 assert_eq "$(coverage_incomplete 0 10 0)" "1" "listed>0 but checked=0 => incomplete"
 assert_eq "$(coverage_incomplete 0 0 0)" "1" "listed=0 => incomplete (refuse false 完成)"
 
-# Same sed regexes as .github/workflows/config-drift.yml notify parsing.
+# Notify-failure parsers currently used by config-drift.yml:
+# skip = grep -cE across both legs; checked/drifted/listed from drift summary.
+assert_contains "grep -cE 'SKIP .+clone failed'" \
+  "workflow must count SKIP lines across both legs" "$WORKFLOW"
 sample='checked 16 repos, 1 drifted, 58 clone-skipped (listed 74, as-of 2026-12-07T13:49:00Z)'
 assert_eq "$(sed -n 's/^checked \([0-9]*\) repos,.*/\1/p' <<<"$sample")" "16" "workflow checked parser"
 assert_eq "$(sed -n 's/^checked [0-9]* repos, \([0-9]*\) drifted.*/\1/p' <<<"$sample")" "1" "workflow drifted parser"
-assert_eq "$(sed -n 's/.* \([0-9]*\) clone-skipped.*/\1/p' <<<"$sample")" "58" "workflow clone-skipped parser"
 assert_eq "$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$sample")" "74" "workflow listed parser"
+# Drift summary still emits clone-skipped; pin format even though notify no longer
+# parses that field (skip comes from grep -cE of SKIP lines).
+assert_eq "$(sed -n 's/.* \([0-9]*\) clone-skipped.*/\1/p' <<<"$sample")" "58" "drift summary clone-skipped field"
 
 echo "test-check-config-drift-remote: ok"
