@@ -222,6 +222,8 @@ bump_wrangler_file() {
   return 0
 }
 
+# Exit 0 = fresh / no wrangler config; exit 1 = stale or missing compatibility_date.
+# Callers that accumulate findings must use `if ! check_worker_dir …`.
 check_worker_dir() {
   local dir="$1"
   local name="$2"
@@ -424,7 +426,8 @@ run_check_local() {
     w="$(basename "$dir")"
     compat_participates "$dir" "$w" || continue
     [[ ! -f "$dir/package.json" ]] && continue
-    if check_worker_dir "$dir" "$w"; then
+    # check_worker_dir exits 1 on stale / missing date — invert for accumulation.
+    if ! check_worker_dir "$dir" "$w"; then
       stale_count=$((stale_count + 1))
       local current
       current="$(read_compat_date "$(find_wrangler_config "$dir")" 2>/dev/null || echo "?")"
@@ -454,14 +457,14 @@ $(printf '%s\n' "${stale_lines[@]}")" \
   fi
   # Findings are reported via stdout / --create-issue. Do not fail the check on
   # stale_count>0 — same contract as check-config-drift-remote.sh (drift found → 0).
-  # Infra errors still fail via set -e. config-drift.yml relies on this so weekly
-  # stale findings keep job success / 「完成」, while clone/coverage failures fail.
+  # Infra errors still fail via set -e. Weekly stale findings → job success / 「完成」.
   return 0
 }
 
 run_check_remote() {
-  local workdir stale_count=0 repo_count=0
+  local workdir stale_count=0 repo_count=0 listed_count=0 clone_skip_count=0
   local -a stale_lines=()
+  local clone_skip_report=""
   workdir="$(mktemp -d)"
   trap 'cleanup_workdir "$workdir"' RETURN
   local threshold
@@ -471,23 +474,34 @@ run_check_remote() {
   ensure_git_identity
 
   for name in $(gh repo list workers-world --json name --jq '.[].name' --limit 200); do
+    listed_count=$((listed_count + 1))
     clone_org_repo "$name" "$workdir/$name" shallow 2>/dev/null || {
       echo "SKIP $name: clone failed"
+      clone_skip_count=$((clone_skip_count + 1))
+      clone_skip_report="${clone_skip_report}- \`$name\`"$'\n'
       continue
     }
     compat_participates "$workdir/$name" "$name" || continue
     repo_count=$((repo_count + 1))
     [[ ! -f "$workdir/$name/package.json" ]] && continue
-    if check_worker_dir "$workdir/$name" "$name"; then
+    # check_worker_dir exits 1 on stale / missing date — invert for accumulation.
+    if ! check_worker_dir "$workdir/$name" "$name"; then
       stale_count=$((stale_count + 1))
       local current
-      current="$(read_compat_date "$(find_wrangler_config "$workdir/$name")")"
+      current="$(read_compat_date "$(find_wrangler_config "$workdir/$name")" 2>/dev/null || echo "?")"
       stale_lines+=("- \`$name\`: $current")
     fi
   done
 
-  echo "remote check: $repo_count repos, $stale_count stale (threshold=$threshold)"
-  if [[ "$CREATE_ISSUE" -eq 1 && "$stale_count" -gt 0 && "${GH_TOKEN:-}" != "" ]] && command -v gh >/dev/null 2>&1; then
+  echo "remote check: $repo_count repos, $stale_count stale, $clone_skip_count clone-skipped (listed $listed_count, threshold=$threshold)"
+
+  local coverage_incomplete=0
+  if [[ $clone_skip_count -gt 0 ]]; then
+    coverage_incomplete=1
+  fi
+
+  # 残缺覆盖下不开 issue（与 drift 一致）；完整覆盖才报告过期清单。
+  if [[ $coverage_incomplete -eq 0 && "$CREATE_ISSUE" -eq 1 && "$stale_count" -gt 0 && "${GH_TOKEN:-}" != "" ]] && command -v gh >/dev/null 2>&1; then
     gh issue create \
       --repo "$ISSUE_REPO" \
       --title "compat_date 过期：${stale_count} 个仓" \
@@ -499,10 +513,19 @@ $(printf '%s\n' "${stale_lines[@]}")" \
     echo "issue created (remote stale)"
   fi
   cleanup_workdir "$workdir"
+
+  if [[ $coverage_incomplete -eq 1 ]]; then
+    echo "INCOMPLETE: clone_skip=$clone_skip_count checked=$repo_count listed=$listed_count stale=$stale_count" >&2
+    if [[ -n "$clone_skip_report" ]]; then
+      echo "clone skip details:" >&2
+      printf '%s' "$clone_skip_report" >&2
+    fi
+    return 1
+  fi
+
   # Findings are reported via stdout / --create-issue. Do not fail the check on
   # stale_count>0 — same contract as check-config-drift-remote.sh (drift found → 0).
-  # Infra errors still fail via set -e. config-drift.yml relies on this so weekly
-  # stale findings keep job success / 「完成」, while clone/coverage failures fail.
+  # Clone SKIP / incomplete coverage returns 1 above (job 「失败」/「部分失败」).
   return 0
 }
 

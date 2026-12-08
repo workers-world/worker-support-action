@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Assert --check exit contract: stale findings must not fail (align with drift).
+# Assert --check contracts: polarity of check_worker_dir + exit 0 on findings;
+# remote check fails on clone SKIP / INCOMPLETE.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,16 +14,10 @@ assert_contains() {
   fi
 }
 
-assert_not_contains_near() {
-  # After the local/remote check summary, must not gate exit on stale_count==0.
-  local section="$1" msg="$2"
-  if awk -v sec="$section" '
-    $0 ~ sec { insec=1 }
-    insec && /\[\[ "\$stale_count" -eq 0 \]\]/ { found=1 }
-    insec && /^}/ { exit }
-    END { exit found ? 0 : 1 }
-  ' "$SCRIPT"; then
-    echo "FAIL: $msg (still exits non-zero when stale_count>0)" >&2
+assert_eq() {
+  local got="$1" want="$2" msg="$3"
+  if [[ "$got" != "$want" ]]; then
+    echo "FAIL: $msg (got=$got want=$want)" >&2
     exit 1
   fi
 }
@@ -31,37 +26,62 @@ bash -n "$SCRIPT"
 
 assert_contains "same contract as check-config-drift-remote.sh" \
   "must document exit-0-on-findings symmetry with drift"
+assert_contains "if ! check_worker_dir" \
+  "call sites must invert check_worker_dir (exit 1 = stale)"
+assert_contains "INCOMPLETE:" \
+  "remote check must emit INCOMPLETE on clone coverage failure"
+assert_contains "clone_skip_count" \
+  "remote check must count clone SKIP"
 
-assert_not_contains_near "run_check_local()" \
-  "run_check_local must not fail the job on stale findings"
-assert_not_contains_near "run_check_remote()" \
-  "run_check_remote must not fail the job on stale findings"
-
-# Behavioral: source a tiny stand-in of the old vs new gate.
-stale_gate_old() {
-  local stale_count="$1"
-  [[ "$stale_count" -eq 0 ]]
+# Polarity of check_worker_dir return vs accumulation (stand-in of real contract).
+check_worker_dir_mimic() {
+  local current="$1" threshold="$2"
+  local stale=0
+  if [[ -z "$current" ]]; then
+    return 1
+  fi
+  if [[ "$current" < "$threshold" ]]; then
+    stale=1
+  fi
+  return "$stale"
 }
-stale_gate_new() {
-  local stale_count="$1"
-  # New contract: findings reported; always succeed after a completed scan.
-  return 0
+
+accumulate() {
+  local current="$1" threshold="$2"
+  # Mirrors fixed call sites: if ! check_worker_dir
+  if ! check_worker_dir_mimic "$current" "$threshold"; then
+    echo counted
+  else
+    echo skipped
+  fi
 }
 
-if stale_gate_old 0; then :; else
-  echo "FAIL: old gate should succeed when stale_count=0" >&2
+assert_eq "$(accumulate "2024-01-01" "2025-11-01")" "counted" "stale date must accumulate"
+assert_eq "$(accumulate "2025-12-01" "2025-11-01")" "skipped" "fresh date must not accumulate"
+assert_eq "$(accumulate "" "2025-11-01")" "counted" "missing date must accumulate"
+
+# Coverage incomplete decision (mirrors run_check_remote).
+coverage_incomplete() {
+  local clone_skip_count="$1"
+  if [[ $clone_skip_count -gt 0 ]]; then
+    echo 1
+  else
+    echo 0
+  fi
+}
+assert_eq "$(coverage_incomplete 1)" "1" "any clone SKIP => incomplete"
+assert_eq "$(coverage_incomplete 0)" "0" "no clone SKIP => complete"
+
+# Call sites must not use the inverted-wrong polarity.
+if grep -nE 'if check_worker_dir ' "$SCRIPT" | grep -v 'if ! check_worker_dir'; then
+  echo "FAIL: found non-inverted if check_worker_dir call site" >&2
+  grep -nE 'if check_worker_dir ' "$SCRIPT" >&2 || true
   exit 1
 fi
-if stale_gate_old 3; then
-  echo "FAIL: old gate should fail when stale_count>0 (sanity)" >&2
-  exit 1
-fi
-if ! stale_gate_new 3; then
-  echo "FAIL: new gate must succeed when stale_count>0" >&2
-  exit 1
-fi
-if ! stale_gate_new 0; then
-  echo "FAIL: new gate must succeed when stale_count=0" >&2
+
+# Must not gate check exit on stale_count==0 anymore.
+if grep -nE '\[\[ "\$stale_count" -eq 0 \]\]' "$SCRIPT"; then
+  echo "FAIL: stale_count==0 exit gate still present" >&2
   exit 1
 fi
 
