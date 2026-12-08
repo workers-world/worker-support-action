@@ -8,6 +8,7 @@
 #   - 仓身份由各仓 .ww-repo.json 的 type 声明（契约：framework_sdk_worker/meta/repo-meta）；
 #     type ∈ {sdk, action, tool, app} 的仓 .github 自治，不做 worker 模板比对
 #     （曾致 java-actions/container-actions 等被误报 .github 漂移）
+#   - 任一 clone 失败（SKIP …: clone failed）或覆盖不完整时非零退出，避免残缺扫描报 success
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -25,16 +26,34 @@ GITHUB_SELF_GOVERNED_TYPES="sdk action tool app"
 META_CLI="$TEMPLATES_ROOT/github/repo-meta/repo-meta-cli.mjs"
 [[ -f "$META_CLI" ]] || { echo "missing $META_CLI（先跑 ww wt deps --sync 生成快照）" >&2; exit 1; }
 
+ensure_gh_git_auth() {
+  # 与 bump-compat-date/bump-worker-compat-date.sh 同级：有 GH_TOKEN 时配置 git HTTPS 凭据，
+  # 否则裸 git clone 私有/组织仓会大面积 SKIP …: clone failed。
+  if [[ -n "${GH_TOKEN:-}" ]] && command -v gh >/dev/null 2>&1; then
+    gh auth setup-git
+  fi
+}
+
+ensure_gh_git_auth
+
 DRIFT_REPORT=""
 WARN_REPORT=""
 REPO_COUNT=0
 DRIFT_COUNT=0
+LISTED_COUNT=0
+CLONE_SKIP_COUNT=0
+CLONE_SKIP_REPORT=""
 
 for name in $(gh repo list workers-world --json name --jq '.[].name' --limit 200); do
-  git clone --depth 1 --quiet "https://github.com/workers-world/$name.git" "$WORKDIR/$name" 2>/dev/null || {
-    echo "SKIP $name: clone failed"
+  LISTED_COUNT=$((LISTED_COUNT + 1))
+  clone_err="$WORKDIR/${name}.clone.err"
+  if ! git clone --depth 1 --quiet "https://github.com/workers-world/$name.git" "$WORKDIR/$name" 2>"$clone_err"; then
+    reason="$(tr '\n' ' ' <"$clone_err" | sed 's/[[:space:]]\+/ /g' | head -c 240)"
+    echo "SKIP $name: clone failed${reason:+ — $reason}"
+    CLONE_SKIP_COUNT=$((CLONE_SKIP_COUNT + 1))
+    CLONE_SKIP_REPORT="${CLONE_SKIP_REPORT}- \`$name\`: ${reason:-unknown}"$'\n'
     continue
-  }
+  fi
   REPO_COUNT=$((REPO_COUNT + 1))
   [[ ! -f "$WORKDIR/$name/package.json" ]] && continue
 
@@ -87,9 +106,15 @@ for name in $(gh repo list workers-world --json name --jq '.[].name' --limit 200
   fi
 done
 
-echo "checked $REPO_COUNT repos, $DRIFT_COUNT drifted (as-of $AS_OF)"
+echo "checked $REPO_COUNT repos, $DRIFT_COUNT drifted, $CLONE_SKIP_COUNT clone-skipped (listed $LISTED_COUNT, as-of $AS_OF)"
 
-if [[ $DRIFT_COUNT -gt 0 ]] && [[ "${GH_TOKEN:-}" != "" ]] && command -v gh >/dev/null 2>&1; then
+coverage_incomplete=0
+if [[ $CLONE_SKIP_COUNT -gt 0 ]] || { [[ $LISTED_COUNT -gt 0 ]] && [[ $REPO_COUNT -lt $LISTED_COUNT ]]; }; then
+  coverage_incomplete=1
+fi
+
+# 残缺覆盖下不开 drift issue（避免假阳性清单副作用）；完整覆盖才报告。
+if [[ $coverage_incomplete -eq 0 ]] && [[ $DRIFT_COUNT -gt 0 ]] && [[ "${GH_TOKEN:-}" != "" ]] && command -v gh >/dev/null 2>&1; then
   gh issue create \
     --repo "$ISSUE_REPO" \
     --title "配置漂移：$DRIFT_COUNT 个仓偏离 templates/worker canonical" \
@@ -105,4 +130,13 @@ as-of：$AS_OF
 $DRIFT_REPORT" \
     >/dev/null
   echo "issue created"
+fi
+
+if [[ $coverage_incomplete -eq 1 ]]; then
+  echo "INCOMPLETE: clone_skip=$CLONE_SKIP_COUNT checked=$REPO_COUNT listed=$LISTED_COUNT drifted=$DRIFT_COUNT" >&2
+  if [[ -n "$CLONE_SKIP_REPORT" ]]; then
+    echo "clone skip details:" >&2
+    printf '%s' "$CLONE_SKIP_REPORT" >&2
+  fi
+  exit 1
 fi
