@@ -133,10 +133,11 @@ $DRIFT_REPORT" \
 fi
 
 if [[ $coverage_incomplete -eq 1 ]]; then
-  echo "INCOMPLETE: clone_skip=$CLONE_SKIP_COUNT checked=$REPO_COUNT listed=$LISTED_COUNT drifted=$DRIFT_COUNT" >&2
+  # stdout so `tee config-drift.log` captures INCOMPLETE for notify/summary parsing.
+  echo "INCOMPLETE: clone_skip=$CLONE_SKIP_COUNT checked=$REPO_COUNT listed=$LISTED_COUNT drifted=$DRIFT_COUNT"
   if [[ -n "$CLONE_SKIP_REPORT" ]]; then
-    echo "clone skip details:" >&2
-    printf '%s' "$CLONE_SKIP_REPORT" >&2
+    echo "clone skip details:"
+    printf '%s' "$CLONE_SKIP_REPORT"
   fi
   exit 1
 fi

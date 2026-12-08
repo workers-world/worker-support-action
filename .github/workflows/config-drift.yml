@@ -38,8 +38,34 @@ jobs:
           GH_TOKEN: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
           TEMPLATES_ROOT: ${{ github.workspace }}/templates-src/templates
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          # Stale findings open issues and historically did not fail this job
+          # (tee without pipefail masked exit 1). Preserve that: fail only on
+          # incomplete clone coverage (SKIP) or unexpected non-0/1 exits.
+          set +e
           bash bump-compat-date/bump-worker-compat-date.sh --check --max-age-days 30 --remote --create-issue | tee -a config-drift.log
+          compat_rc=${PIPESTATUS[0]}
+          set -e
+          if grep -qE 'SKIP .+clone failed' config-drift.log; then
+            echo "compat leg: clone SKIP detected — incomplete coverage" >&2
+            exit 1
+          fi
+          if [[ $compat_rc -ne 0 && $compat_rc -ne 1 ]]; then
+            echo "compat leg: unexpected exit $compat_rc" >&2
+            exit "$compat_rc"
+          fi
+
+      - name: Fail job if any clone SKIP remains in log
+        if: success()
+        run: |
+          set -euo pipefail
+          # Defense in depth: any SKIP …: clone failed (drift or compat leg)
+          # must not reach success → 「完成」.
+          if [[ -f config-drift.log ]] && grep -qE 'SKIP .+clone failed' config-drift.log; then
+            echo "INCOMPLETE coverage: log contains SKIP …: clone failed" >&2
+            grep -E 'SKIP .+clone failed' config-drift.log | head -50 >&2 || true
+            exit 1
+          fi
 
       - name: Summary
         if: always()
@@ -65,15 +91,13 @@ jobs:
             if grep -qE 'SKIP .+clone failed|INCOMPLETE:' config-drift.log; then
               subject_kind="部分失败"
             fi
-            # Prefer the drift-check summary line when present.
+            # Total clone SKIPs across both legs (drift summary alone can miss compat SKIPs).
+            skip="$(grep -cE 'SKIP .+clone failed' config-drift.log || true)"
             summary_line="$(grep -E '^checked [0-9]+ repos,' config-drift.log | tail -1 || true)"
             if [[ -n "$summary_line" ]]; then
               checked="$(sed -n 's/^checked \([0-9]*\) repos,.*/\1/p' <<<"$summary_line")"
               drifted="$(sed -n 's/^checked [0-9]* repos, \([0-9]*\) drifted.*/\1/p' <<<"$summary_line")"
-              skip="$(sed -n 's/.* \([0-9]*\) clone-skipped.*/\1/p' <<<"$summary_line")"
               listed="$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$summary_line")"
-            else
-              skip="$(grep -cE 'SKIP .+clone failed' config-drift.log || true)"
             fi
           fi
           : "${checked:=0}"
@@ -113,11 +137,11 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
+          # Reached only when prior steps succeeded and the clone-SKIP gate passed.
           delim="notify_body_${RANDOM}_${RANDOM}_${RANDOM}"
           {
             printf 'body<<%s\n' "$delim"
             if [[ -f config-drift.log ]]; then
-              # success 路径仅在无 clone 失败且覆盖完整时到达；正文带上计数便于审计。
               summary_line="$(grep -E '^checked [0-9]+ repos,' config-drift.log | tail -1 || true)"
               if [[ -n "$summary_line" ]]; then
                 echo "$summary_line"
