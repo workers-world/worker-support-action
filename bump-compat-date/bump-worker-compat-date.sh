@@ -41,7 +41,7 @@ usage() {
   ./bump-worker-compat-date.sh --remote --apply [--date YYYY-MM-DD] [--repo NAME] [--dry-run]
 
 选项:
-  --check              列出 compatibility_date 早于阈值的仓（默认 30 天前）
+  --check              列出 compatibility_date 早于阈值的仓（默认 30 天前；有过期仍 exit 0）
   --apply              改写 wrangler.toml / wrangler.jsonc（只抬升不降低）
   --remote             遍历 workers-world org（clone + 开 PR）
   --date YYYY-MM-DD    目标日期（默认今天 UTC）
@@ -452,7 +452,11 @@ $(printf '%s\n' "${stale_lines[@]}")" \
       >/dev/null
     echo "issue created (local stale)"
   fi
-  [[ "$stale_count" -eq 0 ]]
+  # Findings are reported via stdout / --create-issue. Do not fail the check on
+  # stale_count>0 — same contract as check-config-drift-remote.sh (drift found → 0).
+  # Infra errors still fail via set -e. config-drift.yml relies on this so weekly
+  # stale findings keep job success / 「完成」, while clone/coverage failures fail.
+  return 0
 }
 
 run_check_remote() {
@@ -495,7 +499,11 @@ $(printf '%s\n' "${stale_lines[@]}")" \
     echo "issue created (remote stale)"
   fi
   cleanup_workdir "$workdir"
-  [[ "$stale_count" -eq 0 ]]
+  # Findings are reported via stdout / --create-issue. Do not fail the check on
+  # stale_count>0 — same contract as check-config-drift-remote.sh (drift found → 0).
+  # Infra errors still fail via set -e. config-drift.yml relies on this so weekly
+  # stale findings keep job success / 「完成」, while clone/coverage failures fail.
+  return 0
 }
 
 main() {
