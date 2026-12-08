@@ -24,6 +24,7 @@ test -f bump-cloudflare-dependencies/.bump-cloudflare-npm-deps-lib.mjs
 test -f config-drift-check/check-config-drift-remote.sh
 test -x secret-scan/scan-secrets.sh
 bash -n bump-compat-date/bump-worker-compat-date.sh
+bash bump-compat-date/test-bump-worker-compat-date-check-remote.sh
 bash -n bump-cloudflare-dependencies/bump-cloudflare-npm-deps.sh
 bash bump-cloudflare-dependencies/test-bump-cloudflare-npm-deps-lib.sh
 bash bump-cloudflare-dependencies/test-fanout-batch.sh
