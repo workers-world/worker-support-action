@@ -28,12 +28,12 @@ assert_contains "gh auth setup-git" "must configure git auth when GH_TOKEN is se
 assert_contains "CLONE_SKIP_COUNT" "must count clone SKIP"
 assert_contains "INCOMPLETE:" "must emit INCOMPLETE summary on partial coverage"
 assert_contains "exit 1" "must non-zero exit on incomplete coverage"
-assert_contains 'gh repo list workers-world failed' "must fail hard when gh repo list fails"
-assert_contains 'listed=0' "must refuse empty org listing"
+assert_contains 'INCOMPLETE: gh repo list failed' "must fail hard when gh repo list fails (stdout INCOMPLETE for tee)"
+assert_contains 'INCOMPLETE: gh repo list returned 0 repos' "must refuse empty org listing"
 # Pin the summary-line contract consumed by config-drift.yml notify parsers.
 assert_contains 'checked $REPO_COUNT repos, $DRIFT_COUNT drifted, $CLONE_SKIP_COUNT clone-skipped (listed $LISTED_COUNT' \
   "summary line must match workflow parsers"
-assert_contains 'SKIP .+clone failed' "workflow must gate/fail on any clone SKIP" "$WORKFLOW"
+assert_contains 'SKIP .+clone failed|INCOMPLETE:' "workflow must gate on clone SKIP or INCOMPLETE" "$WORKFLOW"
 assert_contains 'remote check: [0-9]+ repos,' "workflow must require compat completion line" "$WORKFLOW"
 assert_contains 'remote check reported 0 repos' "workflow must reject compat remote check: 0 repos" "$WORKFLOW"
 

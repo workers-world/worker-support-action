@@ -456,12 +456,14 @@ $(printf '%s\n' "${stale_lines[@]}")" \
 }
 
 run_check_remote() {
-  # 与 check-config-drift-remote 对齐：任一 clone SKIP 或 listing 失败/空时非零退出，
+  # 与 check-config-drift-remote 对齐：listing 失败/空或任一 clone SKIP 时非零退出，
   # 避免残缺 compat 扫描仍让 config-drift success→「完成」。
+  # incomplete 必须 return 2：workflow 把 exit 0/1 当非 fatal（stale-only），不能把
+  # 空 listing 的 exit 0 或偶发 exit 1 当成「完成」路径放过。
   local workdir stale_count=0 repo_count=0 listed_count=0 clone_skip_count=0
   local -a stale_lines=()
   local -a names=()
-  local list_out="" name
+  local list_out="" name list_rc=0
   workdir="$(mktemp -d)"
   trap 'cleanup_workdir "$workdir"' RETURN
   local threshold
@@ -470,11 +472,12 @@ run_check_remote() {
   ensure_gh_git_auth
   ensure_git_identity
 
-  if ! list_out="$(gh repo list workers-world --json name --jq '.[].name' --limit 200)"; then
+  list_out="$(gh repo list workers-world --json name --jq '.[].name' --limit 200)" || list_rc=$?
+  if [[ $list_rc -ne 0 ]]; then
     # stdout so tee captures INCOMPLETE for workflow notify/gates.
-    echo "INCOMPLETE: gh repo list failed"
-    cleanup_workdir "$workdir"
     # exit 2: incomplete (workflow treats only 0=clean / 1=stale-only as non-fatal)
+    echo "INCOMPLETE: gh repo list failed (exit $list_rc)"
+    cleanup_workdir "$workdir"
     return 2
   fi
   while IFS= read -r name; do
