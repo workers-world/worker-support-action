@@ -33,15 +33,10 @@ assert_contains 'listed=0' "must refuse empty org listing"
 # Pin the summary-line contract consumed by config-drift.yml notify parsers.
 assert_contains 'checked $REPO_COUNT repos, $DRIFT_COUNT drifted, $CLONE_SKIP_COUNT clone-skipped (listed $LISTED_COUNT' \
   "summary line must match workflow parsers"
-assert_contains 'SKIP .+clone failed' "workflow must gate/fail on any clone SKIP" "$WORKFLOW"
-assert_contains 'remote check: [0-9]+ repos,' "workflow must require compat completion line" "$WORKFLOW"
-assert_contains 'remote check reported 0 repos' "workflow must reject compat remote check: 0 repos" "$WORKFLOW"
-
-# Same sed as workflow compat_repos parser.
-compat_sample='remote check: 45 repos, 12 stale (threshold=2026-11-07)'
-assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_sample")" "45" "workflow compat repos parser"
-compat_zero='remote check: 0 repos, 0 stale (threshold=2026-11-07)'
-assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_zero")" "0" "workflow compat zero-repos parser"
+# Defense-in-depth gate in workflow (script owns exit contract; workflow still
+# refuses SKIP/INCOMPLETE on the success path).
+assert_contains 'SKIP .+clone failed|INCOMPLETE:' "workflow must gate/fail on SKIP/INCOMPLETE" "$WORKFLOW"
+assert_contains 'Fail job if coverage incomplete' "workflow must keep coverage fail-closed step" "$WORKFLOW"
 
 # Fixture: coverage incomplete decision (mirrors script condition).
 coverage_incomplete() {
