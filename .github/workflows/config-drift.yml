@@ -33,6 +33,8 @@ jobs:
           set -euo pipefail
           bash config-drift-check/check-config-drift-remote.sh | tee config-drift.log
 
+      # pipefail 保留脚本真实失败；compat --check 对 stale findings 退出 0（与 drift
+      # 发现对称：开 issue / 「完成」），勿把每周预期的过期清单当成 job 「失败」。
       - name: Check stale compatibility_date (remote org repos)
         env:
           GH_TOKEN: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
