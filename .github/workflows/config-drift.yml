@@ -50,10 +50,18 @@ jobs:
             echo "compat leg: clone SKIP detected — incomplete coverage" >&2
             exit 1
           fi
-          # Require the completion line so early-exit 1 (missing meta / bad args)
-          # is not mistaken for "stale found".
-          if ! grep -qE '^remote check: [0-9]+ repos,' config-drift.log; then
+          # Require a nonzero completion line so early-exit 1 (missing meta / bad
+          # args) and empty/failed gh repo list (prints "remote check: 0 repos")
+          # are not mistaken for a successful scan / "stale found".
+          compat_summary="$(grep -E '^remote check: [0-9]+ repos,' config-drift.log | tail -1 || true)"
+          if [[ -z "$compat_summary" ]]; then
             echo "compat leg: missing 'remote check:' completion line (rc=$compat_rc)" >&2
+            exit 1
+          fi
+          compat_repos="$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_summary")"
+          : "${compat_repos:=0}"
+          if [[ "$compat_repos" -eq 0 ]]; then
+            echo "INCOMPLETE: compat remote check reported 0 repos ($compat_summary)" | tee -a config-drift.log >&2
             exit 1
           fi
           if [[ $compat_rc -ne 0 && $compat_rc -ne 1 ]]; then

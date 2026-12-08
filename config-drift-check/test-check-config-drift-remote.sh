@@ -35,6 +35,13 @@ assert_contains 'checked $REPO_COUNT repos, $DRIFT_COUNT drifted, $CLONE_SKIP_CO
   "summary line must match workflow parsers"
 assert_contains 'SKIP .+clone failed' "workflow must gate/fail on any clone SKIP" "$WORKFLOW"
 assert_contains 'remote check: [0-9]+ repos,' "workflow must require compat completion line" "$WORKFLOW"
+assert_contains 'remote check reported 0 repos' "workflow must reject compat remote check: 0 repos" "$WORKFLOW"
+
+# Same sed as workflow compat_repos parser.
+compat_sample='remote check: 45 repos, 12 stale (threshold=2026-11-07)'
+assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_sample")" "45" "workflow compat repos parser"
+compat_zero='remote check: 0 repos, 0 stale (threshold=2026-11-07)'
+assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_zero")" "0" "workflow compat zero-repos parser"
 
 # Fixture: coverage incomplete decision (mirrors script condition).
 coverage_incomplete() {

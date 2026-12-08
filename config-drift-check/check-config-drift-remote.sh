@@ -49,7 +49,8 @@ CLONE_SKIP_REPORT=""
 # with checked=0 / listed=0 (false 「完成」).
 list_out=""
 if ! list_out="$(gh repo list workers-world --json name --jq '.[].name' --limit 200)"; then
-  echo "FAIL: gh repo list workers-world failed" >&2
+  # stdout so tee / failure mail capture the reason (same as INCOMPLETE:).
+  echo "FAIL: gh repo list workers-world failed"
   exit 1
 fi
 REPO_NAMES=()
