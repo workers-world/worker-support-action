@@ -34,10 +34,11 @@ assert_contains "return 2" "incomplete coverage must exit 2 (not stale-only 1)"
 assert_contains 'if [[ "$clone_skip_count" -gt 0 ]]; then' "must gate incomplete on clone_skip_count > 0"
 assert_contains "INCOMPLETE:" "workflow must gate on INCOMPLETE as well as clone SKIP" "$WORKFLOW"
 
-# Same sed regexes as .github/workflows/config-drift.yml compat summary fallback.
+# Same sed regexes as .github/workflows/config-drift.yml compat summary fallback
+# (listed/checked only — skip count is whole-log grep, not this summary parse).
 sample='remote check: 12 repos, 3 stale, 2 clone-skipped (listed 74, threshold=2025-11-08)'
 assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$sample")" "12" "workflow remote checked parser"
 assert_eq "$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$sample")" "74" "workflow remote listed parser"
-assert_eq "$(sed -n 's/.* \([0-9]*\) clone-skipped.*/\1/p' <<<"$sample")" "2" "workflow remote clone-skipped parser"
+assert_contains "grep -cE 'SKIP .+clone failed'" "workflow counts SKIPs across both legs via log grep" "$WORKFLOW"
 
 echo "test-bump-worker-compat-date-check-remote: ok"
