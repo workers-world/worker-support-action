@@ -8,7 +8,8 @@
 #   - 仓身份由各仓 .ww-repo.json 的 type 声明（契约：framework_sdk_worker/meta/repo-meta）；
 #     type ∈ {sdk, action, tool, app} 的仓 .github 自治，不做 worker 模板比对
 #     （曾致 java-actions/container-actions 等被误报 .github 漂移）
-#   - 任一 clone 失败（SKIP …: clone failed）或覆盖不完整时非零退出，避免残缺扫描报 success
+#   - 任一 clone 失败（SKIP …: clone failed）、org listing 失败/为空、或覆盖不完整时非零退出，
+#     避免残缺扫描报 success / 「完成」（勿把 listed=0 当成完整覆盖）
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -46,11 +47,15 @@ CLONE_SKIP_REPORT=""
 
 # Capture listing exit status explicitly: `for x in $(gh …)` with set -e does not
 # fail the script when gh fails / returns empty, which would otherwise report success
-# with checked=0 / listed=0 (false 「完成」).
+# with checked=0 / listed=0 (false 「完成」). Put INCOMPLETE on stdout so tee/gates see it.
+repo_list_err="$WORKDIR/repo-list.err"
+list_rc=0
 list_out=""
-if ! list_out="$(gh repo list workers-world --json name --jq '.[].name' --limit 200)"; then
-  # stdout so tee / failure mail capture the reason (same as INCOMPLETE:).
-  echo "FAIL: gh repo list workers-world failed"
+list_out="$(gh repo list workers-world --json name --jq '.[].name' --limit 200 2>"$repo_list_err")" || list_rc=$?
+if [[ $list_rc -ne 0 ]]; then
+  # stdout so tee / failure mail / workflow gates capture the reason.
+  reason="$(tr '\n' ' ' <"$repo_list_err" | sed 's/[[:space:]]\+/ /g' | head -c 240)"
+  echo "INCOMPLETE: gh repo list failed (exit $list_rc)${reason:+ — $reason}"
   exit 1
 fi
 REPO_NAMES=()
@@ -59,7 +64,7 @@ while IFS= read -r name; do
 done <<< "$list_out"
 LISTED_COUNT=${#REPO_NAMES[@]}
 if [[ $LISTED_COUNT -eq 0 ]]; then
-  echo "INCOMPLETE: listed=0 (empty org listing — refusing to report success)"
+  echo "INCOMPLETE: gh repo list returned 0 repos (listed=0)"
   exit 1
 fi
 
