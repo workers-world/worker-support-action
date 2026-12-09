@@ -32,6 +32,13 @@ assert_contains "if ! check_worker_dir" \
   "call sites must invert check_worker_dir (exit 1 = stale)"
 assert_contains "INCOMPLETE: clone_skip=" \
   "remote check must emit INCOMPLETE on clone coverage failure"
+# INCOMPLETE / counts / clone-skip details must be stdout: the workflow compat step
+# pipes only stdout through `tee -a config-drift.log`, so stderr never reaches the
+# failure mail body (sibling drift script convention: INCOMPLETE 走 stdout 便于 tee).
+if grep -nE 'INCOMPLETE:.*>&2|clone skip details:.*>&2|clone_skip_report.*>&2' "$SCRIPT"; then
+  echo "FAIL: INCOMPLETE / clone-skip details must be stdout (tee config-drift.log), not >&2" >&2
+  exit 1
+fi
 assert_contains "clone_skip_count" \
   "remote check must count clone SKIP"
 assert_contains "coverage_incomplete" \
