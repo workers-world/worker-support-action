@@ -41,7 +41,7 @@ usage() {
   ./bump-worker-compat-date.sh --remote --apply [--date YYYY-MM-DD] [--repo NAME] [--dry-run]
 
 选项:
-  --check              列出 compatibility_date 早于阈值的仓（默认 30 天前）
+  --check              列出 compatibility_date 早于阈值的仓（默认 30 天前；有过期仍 exit 0）
   --apply              改写 wrangler.toml / wrangler.jsonc（只抬升不降低）
   --remote             遍历 workers-world org（clone + 开 PR）
   --date YYYY-MM-DD    目标日期（默认今天 UTC）
@@ -137,7 +137,9 @@ compat_participates() {
   local rc=0
   node "$META_CLI" participates config "$dir" || rc=$?
   if [[ $rc -eq 2 ]]; then
-    echo "META-ERROR $name: .ww-repo.json 非法（修复后再跑）" >&2
+    # stdout so tee config-drift.log / failure mail capture META-ERROR
+    # (same visibility contract as drift's META-ERROR / INCOMPLETE lines).
+    echo "META-ERROR $name: .ww-repo.json 非法（修复后再跑）"
     return 1
   fi
   return $rc
@@ -222,6 +224,8 @@ bump_wrangler_file() {
   return 0
 }
 
+# Exit 0 = fresh / no wrangler config; exit 1 = stale or missing compatibility_date.
+# Callers that accumulate findings must use `if ! check_worker_dir …`.
 check_worker_dir() {
   local dir="$1"
   local name="$2"
@@ -424,7 +428,8 @@ run_check_local() {
     w="$(basename "$dir")"
     compat_participates "$dir" "$w" || continue
     [[ ! -f "$dir/package.json" ]] && continue
-    if check_worker_dir "$dir" "$w"; then
+    # check_worker_dir exits 1 on stale / missing date — invert for accumulation.
+    if ! check_worker_dir "$dir" "$w"; then
       stale_count=$((stale_count + 1))
       local current
       current="$(read_compat_date "$(find_wrangler_config "$dir")" 2>/dev/null || echo "?")"
@@ -452,12 +457,17 @@ $(printf '%s\n' "${stale_lines[@]}")" \
       >/dev/null
     echo "issue created (local stale)"
   fi
-  [[ "$stale_count" -eq 0 ]]
+  # Findings are reported via stdout / --create-issue. Do not fail the check on
+  # stale_count>0 — same contract as check-config-drift-remote.sh (drift found → 0).
+  # Infra errors still fail via set -e. Weekly stale findings → job success / 「完成」.
+  return 0
 }
 
 run_check_remote() {
-  local workdir stale_count=0 repo_count=0
+  local workdir stale_count=0 repo_count=0 listed_count=0 clone_skip_count=0
   local -a stale_lines=()
+  local -a repo_names=()
+  local clone_skip_report="" list_out="" name=""
   workdir="$(mktemp -d)"
   trap 'cleanup_workdir "$workdir"' RETURN
   local threshold
@@ -466,24 +476,55 @@ run_check_remote() {
   ensure_gh_git_auth
   ensure_git_identity
 
-  for name in $(gh repo list workers-world --json name --jq '.[].name' --limit 200); do
+  # Capture listing exit status explicitly: `for x in $(gh …)` with set -e does not
+  # fail the script when gh fails / returns empty, which would otherwise report
+  # success with checked=0 / listed=0 (false 「完成」). Same contract as drift.
+  if ! list_out="$(gh repo list workers-world --json name --jq '.[].name' --limit 200)"; then
+    echo "FAIL: gh repo list workers-world failed"
+    return 1
+  fi
+  while IFS= read -r name; do
+    [[ -n "$name" ]] && repo_names+=("$name")
+  done <<< "$list_out"
+  listed_count=${#repo_names[@]}
+  if [[ $listed_count -eq 0 ]]; then
+    echo "remote check: 0 repos, 0 stale, 0 clone-skipped (listed 0, threshold=$threshold)"
+    echo "INCOMPLETE: listed=0 (empty org listing — refusing to report success)"
+    return 1
+  fi
+
+  for name in "${repo_names[@]}"; do
     clone_org_repo "$name" "$workdir/$name" shallow 2>/dev/null || {
       echo "SKIP $name: clone failed"
+      clone_skip_count=$((clone_skip_count + 1))
+      clone_skip_report="${clone_skip_report}- \`$name\`"$'\n'
       continue
     }
     compat_participates "$workdir/$name" "$name" || continue
     repo_count=$((repo_count + 1))
     [[ ! -f "$workdir/$name/package.json" ]] && continue
-    if check_worker_dir "$workdir/$name" "$name"; then
+    # check_worker_dir exits 1 on stale / missing date — invert for accumulation.
+    if ! check_worker_dir "$workdir/$name" "$name"; then
       stale_count=$((stale_count + 1))
       local current
-      current="$(read_compat_date "$(find_wrangler_config "$workdir/$name")")"
+      current="$(read_compat_date "$(find_wrangler_config "$workdir/$name")" 2>/dev/null || echo "?")"
       stale_lines+=("- \`$name\`: $current")
     fi
   done
 
-  echo "remote check: $repo_count repos, $stale_count stale (threshold=$threshold)"
-  if [[ "$CREATE_ISSUE" -eq 1 && "$stale_count" -gt 0 && "${GH_TOKEN:-}" != "" ]] && command -v gh >/dev/null 2>&1; then
+  echo "remote check: $repo_count repos, $stale_count stale, $clone_skip_count clone-skipped (listed $listed_count, threshold=$threshold)"
+
+  # Gate beyond clone_skip alone: listed=0 is refused above; checked=0
+  # (corrupt/empty repo-meta → every compat_participates continue) must not 「完成」.
+  # Unlike drift, do NOT use repo_count < listed_count — non-participants are
+  # expected after the meta filter; only zero participating coverage is fatal.
+  local coverage_incomplete=0
+  if [[ $clone_skip_count -gt 0 ]] || [[ $repo_count -eq 0 ]]; then
+    coverage_incomplete=1
+  fi
+
+  # 残缺覆盖下不开 issue（与 drift 一致）；完整覆盖才报告过期清单。
+  if [[ $coverage_incomplete -eq 0 && "$CREATE_ISSUE" -eq 1 && "$stale_count" -gt 0 && "${GH_TOKEN:-}" != "" ]] && command -v gh >/dev/null 2>&1; then
     gh issue create \
       --repo "$ISSUE_REPO" \
       --title "compat_date 过期：${stale_count} 个仓" \
@@ -495,7 +536,21 @@ $(printf '%s\n' "${stale_lines[@]}")" \
     echo "issue created (remote stale)"
   fi
   cleanup_workdir "$workdir"
-  [[ "$stale_count" -eq 0 ]]
+
+  if [[ $coverage_incomplete -eq 1 ]]; then
+    # stdout so workflow `tee` captures INCOMPLETE into config-drift.log / failure mail.
+    echo "INCOMPLETE: clone_skip=$clone_skip_count checked=$repo_count listed=$listed_count stale=$stale_count"
+    if [[ -n "$clone_skip_report" ]]; then
+      echo "clone skip details:"
+      printf '%s' "$clone_skip_report"
+    fi
+    return 1
+  fi
+
+  # Findings are reported via stdout / --create-issue. Do not fail the check on
+  # stale_count>0 — same contract as check-config-drift-remote.sh (drift found → 0).
+  # Clone SKIP / listed=0 / checked=0 returns 1 above (job 「失败」/「部分失败」).
+  return 0
 }
 
 main() {

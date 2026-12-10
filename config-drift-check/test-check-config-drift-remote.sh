@@ -33,14 +33,19 @@ assert_contains 'listed=0' "must refuse empty org listing"
 # Pin the summary-line contract consumed by config-drift.yml notify parsers.
 assert_contains 'checked $REPO_COUNT repos, $DRIFT_COUNT drifted, $CLONE_SKIP_COUNT clone-skipped (listed $LISTED_COUNT' \
   "summary line must match workflow parsers"
+# Defense-in-depth gate in workflow (script owns exit contract; workflow still
+# refuses SKIP/INCOMPLETE on the success path).
+assert_contains 'SKIP .+clone failed|INCOMPLETE:' "workflow must gate/fail on SKIP/INCOMPLETE" "$WORKFLOW"
+assert_contains 'Fail job if coverage incomplete' "workflow must keep coverage fail-closed step" "$WORKFLOW"
+# Compat-leg log gates from PR #72 (align with PR #59 style).
 assert_contains 'SKIP .+clone failed' "workflow must gate/fail on any clone SKIP" "$WORKFLOW"
 assert_contains 'remote check: [0-9]+ repos,' "workflow must require compat completion line" "$WORKFLOW"
 assert_contains 'remote check reported 0 repos' "workflow must reject compat remote check: 0 repos" "$WORKFLOW"
 
 # Same sed as workflow compat_repos parser.
-compat_sample='remote check: 45 repos, 12 stale (threshold=2026-11-07)'
+compat_sample='remote check: 45 repos, 12 stale, 0 clone-skipped (listed 74, threshold=2026-11-07)'
 assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_sample")" "45" "workflow compat repos parser"
-compat_zero='remote check: 0 repos, 0 stale (threshold=2026-11-07)'
+compat_zero='remote check: 0 repos, 0 stale, 0 clone-skipped (listed 0, threshold=2026-11-07)'
 assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_zero")" "0" "workflow compat zero-repos parser"
 
 # Fixture: coverage incomplete decision (mirrors script condition).
@@ -58,11 +63,16 @@ assert_eq "$(coverage_incomplete 0 74 74)" "0" "full clone coverage => complete"
 assert_eq "$(coverage_incomplete 0 10 0)" "1" "listed>0 but checked=0 => incomplete"
 assert_eq "$(coverage_incomplete 0 0 0)" "1" "listed=0 => incomplete (refuse false 完成)"
 
-# Same sed regexes as .github/workflows/config-drift.yml notify parsing.
+# Notify-failure parsers currently used by config-drift.yml:
+# skip = grep -cE across both legs; checked/drifted/listed from drift summary.
+assert_contains "grep -cE 'SKIP .+clone failed'" \
+  "workflow must count SKIP lines across both legs" "$WORKFLOW"
 sample='checked 16 repos, 1 drifted, 58 clone-skipped (listed 74, as-of 2026-12-07T13:49:00Z)'
 assert_eq "$(sed -n 's/^checked \([0-9]*\) repos,.*/\1/p' <<<"$sample")" "16" "workflow checked parser"
 assert_eq "$(sed -n 's/^checked [0-9]* repos, \([0-9]*\) drifted.*/\1/p' <<<"$sample")" "1" "workflow drifted parser"
-assert_eq "$(sed -n 's/.* \([0-9]*\) clone-skipped.*/\1/p' <<<"$sample")" "58" "workflow clone-skipped parser"
 assert_eq "$(sed -n 's/.*listed \([0-9]*\),.*/\1/p' <<<"$sample")" "74" "workflow listed parser"
+# Drift summary still emits clone-skipped; pin format even though notify no longer
+# parses that field (skip comes from grep -cE of SKIP lines).
+assert_eq "$(sed -n 's/.* \([0-9]*\) clone-skipped.*/\1/p' <<<"$sample")" "58" "drift summary clone-skipped field"
 
 echo "test-check-config-drift-remote: ok"
