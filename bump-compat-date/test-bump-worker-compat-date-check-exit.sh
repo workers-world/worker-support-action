@@ -28,8 +28,12 @@ bash -n "$SCRIPT"
 
 assert_contains "same contract as check-config-drift-remote.sh" \
   "must document exit-0-on-findings symmetry with drift"
-assert_contains "if ! check_worker_dir" \
-  "call sites must invert check_worker_dir (exit 1 = stale)"
+# Exact call sites: bare `if check_worker_dir` would list fresh repos as 过期清单
+# (finding f01f7d7f163a30ed / issue 75). Exit 1 = stale → must invert.
+assert_contains 'if ! check_worker_dir "$dir" "$w"; then' \
+  "run_check_local must count stale via inverted check_worker_dir exit"
+assert_contains 'if ! check_worker_dir "$workdir/$name" "$name"; then' \
+  "run_check_remote must count stale via inverted check_worker_dir exit"
 assert_contains "INCOMPLETE: clone_skip=" \
   "remote check must emit INCOMPLETE on clone coverage failure"
 # INCOMPLETE / counts / clone-skip details must be stdout: the workflow compat step
@@ -95,6 +99,24 @@ accumulate() {
 assert_eq "$(accumulate "2024-01-01" "2025-11-01")" "counted" "stale date must accumulate"
 assert_eq "$(accumulate "2025-12-01" "2025-11-01")" "skipped" "fresh date must not accumulate"
 assert_eq "$(accumulate "" "2025-11-01")" "counted" "missing date must accumulate"
+
+# Multi-repo counting: exit 1=stale / 0=fresh — inverted callers only.
+count_stale_like_callers() {
+  local -a exits=("$@")
+  local stale_count=0 e
+  for e in "${exits[@]}"; do
+    if ! return_stale_status "$e"; then
+      stale_count=$((stale_count + 1))
+    fi
+  done
+  echo "$stale_count"
+}
+return_stale_status() {
+  return "$1"
+}
+assert_eq "$(count_stale_like_callers 0 1 0 1)" "2" "mixed exits: only stale (1) accumulate"
+assert_eq "$(count_stale_like_callers 0 0 0)" "0" "all-fresh must yield stale_count=0"
+assert_eq "$(count_stale_like_callers 1 1 1)" "3" "all-stale must yield stale_count=3 (issue should open)"
 
 # Coverage incomplete decision (mirrors run_check_remote post-list gate).
 # listed=0 is refused before the loop; repo_count is *participating* count
