@@ -36,6 +36,13 @@ assert_contains 'if ! check_worker_dir "$workdir/$name" "$name"; then' \
   "run_check_remote must count stale via inverted check_worker_dir exit"
 assert_contains "INCOMPLETE: clone_skip=" \
   "remote check must emit INCOMPLETE on clone coverage failure"
+# INCOMPLETE / counts / clone-skip details must be stdout: the workflow compat step
+# pipes only stdout through `tee -a config-drift.log`, so stderr never reaches the
+# failure mail body (sibling drift script convention: INCOMPLETE 走 stdout 便于 tee).
+if grep -nE 'INCOMPLETE:.*>&2|clone skip details:.*>&2|clone_skip_report.*>&2' "$SCRIPT"; then
+  echo "FAIL: INCOMPLETE / clone-skip details must be stdout (tee config-drift.log), not >&2" >&2
+  exit 1
+fi
 assert_contains "clone_skip_count" \
   "remote check must count clone SKIP"
 assert_contains "coverage_incomplete" \
@@ -58,6 +65,13 @@ compat_sample='remote check: 45 repos, 12 stale, 0 clone-skipped (listed 74, thr
 assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_sample")" "45" "workflow compat repos parser"
 compat_zero='remote check: 0 repos, 0 stale, 0 clone-skipped (listed 0, threshold=2026-11-07)'
 assert_eq "$(sed -n 's/^remote check: \([0-9]*\) repos,.*/\1/p' <<<"$compat_zero")" "0" "workflow compat zero-repos parser"
+
+# Callers must invert check_worker_dir (exit 1 = stale; exit 0 = fresh/no-config).
+# A bare `if check_worker_dir` would count fresh repos into --create-issue 过期清单.
+assert_contains 'if ! check_worker_dir "$dir" "$w"; then' \
+  "run_check_local must count stale via inverted check_worker_dir exit"
+assert_contains 'if ! check_worker_dir "$workdir/$name" "$name"; then' \
+  "run_check_remote must count stale via inverted check_worker_dir exit"
 
 # Polarity of check_worker_dir return vs accumulation (stand-in of real contract).
 check_worker_dir_mimic() {
@@ -132,6 +146,37 @@ fi
 # Must not gate check exit on stale_count==0 anymore.
 if grep -nE '\[\[ "\$stale_count" -eq 0 \]\]' "$SCRIPT"; then
   echo "FAIL: stale_count==0 exit gate still present" >&2
+  exit 1
+fi
+
+# Polarity: check_worker_dir-style exit (1=stale) must increment only on failure.
+count_stale_like_callers() {
+  local -a exits=("$@")
+  local stale_count=0 e
+  for e in "${exits[@]}"; do
+    if ! return_stale_status "$e"; then
+      stale_count=$((stale_count + 1))
+    fi
+  done
+  echo "$stale_count"
+}
+return_stale_status() {
+  return "$1"
+}
+
+got="$(count_stale_like_callers 0 1 0 1)"
+if [[ "$got" != "2" ]]; then
+  echo "FAIL: inverted counting expected 2 stale from exits 0 1 0 1, got $got" >&2
+  exit 1
+fi
+got="$(count_stale_like_callers 0 0 0)"
+if [[ "$got" != "0" ]]; then
+  echo "FAIL: all-fresh must yield stale_count=0, got $got" >&2
+  exit 1
+fi
+got="$(count_stale_like_callers 1 1 1)"
+if [[ "$got" != "3" ]]; then
+  echo "FAIL: all-stale must yield stale_count=3 (issue should open), got $got" >&2
   exit 1
 fi
 
