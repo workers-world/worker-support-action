@@ -1,0 +1,49 @@
+{
+  "org": "workers-world",
+  "method": "squash",
+  "readyLabel": "fleet:ready",
+  "types": [
+    {
+      "id": "npm-deps",
+      "autoMerge": true,
+      "title": "chore: bump Cloudflare npm deps (peer-aware)",
+      "headPrefix": "chore/bump-cloudflare-npm-deps-"
+    },
+    {
+      "id": "actions-pin",
+      "autoMerge": true,
+      "titlePrefix": "chore: bump worker-actions pins to ",
+      "headPrefix": "chore/bump-worker-actions-pins"
+    },
+    {
+      "id": "compat-date",
+      "autoMerge": true,
+      "titlePrefix": "chore: bump compatibility_date 至 ",
+      "headPrefix": "chore/bump-compat-date-"
+    },
+    {
+      "id": "sdk-pin",
+      "autoMerge": true,
+      "titlePrefix": "chore(deps): bump ",
+      "headPrefix": "chore/bump-sdk-pin-"
+    },
+    {
+      "id": "vuln",
+      "autoMerge": true,
+      "title": "fix: bump vulnerable npm deps to patched versions",
+      "headPrefix": "chore/fix-vulnerable-deps-"
+    },
+    {
+      "id": "ww-sdk-pin",
+      "autoMerge": true,
+      "titlePrefix": "chore(deps): pin framework_sdk_cli to ",
+      "headPrefix": "bot/ww-sdk-pin-v"
+    },
+    {
+      "id": "ww-docs-regen",
+      "autoMerge": true,
+      "title": "docs: regenerate wt reference (bot)",
+      "headPrefix": "bot/wt-doc-regen"
+    }
+  ]
+}

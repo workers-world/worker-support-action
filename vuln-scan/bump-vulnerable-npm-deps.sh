@@ -3,7 +3,7 @@
 # 检测：osv-scanner 对各仓根 npm lockfile（package-lock.json / npm-shrinkwrap.json）全量扫描。
 # 修复：直接依赖 pin 到最低修复版本；传递依赖写 package.json `overrides`；
 #       复用 WW-239 同款 lock 刷新 + pre-PR smoke（npm ci + check/test/lint）兼容闸后开 PR。
-# Gate N1: 仅 --auto-merge 时启用 squash auto-merge + fleet:ready（默认人工审）。
+# Gate N1: 开 PR 后按 fleet catalog（vuln.autoMerge）启用 squash auto-merge。
 # 用法：
 #   ./bump-vulnerable-npm-deps.sh --check --remote [--create-issue]
 #   ./bump-vulnerable-npm-deps.sh --remote --apply [--repo NAME] [--dry-run] [--auto-merge]
@@ -23,7 +23,6 @@ OSV_SCANNER_EXTRA_ARGS="${OSV_SCANNER_EXTRA_ARGS:-}"
 # Gate N1 — vulnerable-deps fleet PRs (must match open_remote_pr).
 readonly VULN_DEPS_PR_TITLE='fix: bump vulnerable npm deps to patched versions'
 readonly VULN_DEPS_BRANCH_PREFIX='chore/fix-vulnerable-deps-'
-readonly FLEET_READY_LABEL='fleet:ready'
 readonly SUPERSEDE_COMMENT=$'disposition: superseded\n\nGate N1: closing dirty, behind destin, or superseded by a newer `chore/fix-vulnerable-deps-*` head. The weekly vuln scan will open a clean PR when the lock/smoke gates pass.\n\nAutomation: workers-world/worker-support-action'
 
 EXCLUDE=(cloudflare-os docs-site r2-image-transform-worker aws_hub_to_r2_worker cloudflare-docs framework_sdk_worker)
@@ -51,7 +50,7 @@ usage() {
   --remote            遍历 workers-world org（clone + 扫描 + 开 PR）
   --repo NAME         --remote 时只处理单个仓
   --create-issue      --check 且有发现时在 ISSUE_REPO 开 issue
-  --auto-merge        开 PR 后启用 Gate N1（squash auto-merge + fleet:ready）；默认人工审
+  --auto-merge        兼容旧旗标；是否 auto-merge 以 fleet catalog vuln.autoMerge 为准
   --dry-run           只打印将改动的内容
 
 环境:
@@ -332,33 +331,11 @@ vuln_deps_head_date_suffix() {
   fi
 }
 
-ensure_fleet_ready_label() {
-  local name="$1"
-  gh label create "$FLEET_READY_LABEL" \
-    --repo "workers-world/$name" \
-    --color "0E8A16" \
-    --description "Gate N1: vulnerable-deps PR ready for destin auto-merge when checks pass" \
-    2>/dev/null || true
-}
-
 gate_n1_enable_automerge() {
   local name="$1"
   local pr_url="$2"
-  local pr_num="${pr_url##*/}"
-  if [[ -z "$pr_num" || "$pr_num" == "$pr_url" ]]; then
-    echo "WARN $name: 无法从 PR URL 解析 number: $pr_url" >&2
-    return 1
-  fi
-  if ! gh pr merge "$pr_num" --repo "workers-world/$name" --auto --squash >/dev/null 2>&1; then
-    echo "WARN $name: enable auto-merge 失败（检查仓库是否允许 auto-merge / PAT 权限）" >&2
-  else
-    echo "GATE_N1 $name: auto-merge squash enabled for PR #$pr_num" >&2
-  fi
-  ensure_fleet_ready_label "$name"
-  if ! gh pr edit "$pr_num" --repo "workers-world/$name" --add-label "$FLEET_READY_LABEL" >/dev/null 2>&1; then
-    echo "WARN $name: 添加 $FLEET_READY_LABEL 失败" >&2
-  else
-    echo "GATE_N1 $name: label $FLEET_READY_LABEL on PR #$pr_num" >&2
+  if ! bash "$REPO_ROOT/fleet/enable-fleet-automerge.sh" --repo "$name" --pr "$pr_url" --type vuln; then
+    echo "FLEET_AUTOMERGE_FAIL $name: $pr_url" >&2
   fi
 }
 
@@ -616,17 +593,19 @@ open_remote_pr() {
   fi
   close_superseded_vuln_deps_prs_for_repo "$name" "$bump_branch"
 
+  gh label create "fleet:vuln" --repo "workers-world/$name" --color "1D76DB" \
+    --description "Fleet bot PR type vuln" >/dev/null 2>&1 || true
   pr_url="$(gh pr create \
     --repo "workers-world/$name" \
     --base "$branch" \
     --head "$bump_branch" \
     --title "$VULN_DEPS_PR_TITLE" \
+    --label "fleet:vuln" \
     --body "$(pr_body "$repo_dir" "$osv_json" "$lock_result" "$smoke_result")")"
   echo "PR $name: $pr_url" >&2
+  gate_n1_enable_automerge "$name" "$pr_url"
   if [[ "$AUTO_MERGE" -eq 1 ]]; then
-    gate_n1_enable_automerge "$name" "$pr_url"
-  else
-    echo "GATE_N1 $name: --auto-merge 未开启，PR 等人工审" >&2
+    echo "GATE_N1 $name: --auto-merge 已由 catalog 接管" >&2
   fi
   printf 'PR_URL:%s\n' "$pr_url"
   rm -f "$lock_log" "$smoke_log" "$osv_json"

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CATALOG="$ROOT/fleet/catalog.mjs"
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+id="$(node "$CATALOG" match --title "chore: bump Cloudflare npm deps (peer-aware)" --head "chore/bump-cloudflare-npm-deps-2026-12-22")"
+[[ "$id" == "npm-deps" ]] || fail "npm-deps match got '$id'"
+
+id="$(node "$CATALOG" match --title "chore: bump worker-actions pins to actions/v0.2.83" --head "chore/bump-worker-actions-pins")"
+[[ "$id" == "actions-pin" ]] || fail "actions-pin match got '$id'"
+
+id="$(node "$CATALOG" match --title "chore: bump compatibility_date 至 2026-12-01" --head "chore/bump-compat-date-2026-12-01")"
+[[ "$id" == "compat-date" ]] || fail "compat-date match got '$id'"
+
+id="$(node "$CATALOG" match --title "chore(deps): bump framework_sdk_worker to v0.4.40" --head "chore/bump-sdk-pin-framework_sdk_worker")"
+[[ "$id" == "sdk-pin" ]] || fail "sdk-pin match got '$id'"
+
+id="$(node "$CATALOG" match --title "fix: bump vulnerable npm deps to patched versions" --head "chore/fix-vulnerable-deps-2026-12-22")"
+[[ "$id" == "vuln" ]] || fail "vuln match got '$id'"
+
+id="$(node "$CATALOG" match --title "chore(deps): pin framework_sdk_cli to 0.3.6" --head "bot/ww-sdk-pin-v0.3.6")"
+[[ "$id" == "ww-sdk-pin" ]] || fail "ww-sdk-pin match got '$id'"
+
+id="$(node "$CATALOG" match --title "docs: regenerate wt reference (bot)" --head "bot/wt-doc-regen")"
+[[ "$id" == "ww-docs-regen" ]] || fail "ww-docs-regen match got '$id'"
+
+id="$(node "$CATALOG" match --title "feat: human feature" --head "cursor/foo")"
+[[ -z "$id" ]] || fail "human PR should not match, got '$id'"
+
+auto="$(node "$CATALOG" auto-merge --id npm-deps)"
+[[ "$auto" == "true" ]] || fail "npm-deps autoMerge should be true"
+
+# title 命中但 head 前缀不符 → 不合（避免误伤人手同标题）
+id="$(node "$CATALOG" match --title "chore: bump Cloudflare npm deps (peer-aware)" --head "feature/manual")"
+[[ -z "$id" ]] || fail "wrong head should not match, got '$id'"
+
+echo "test-fleet-catalog: ok"
