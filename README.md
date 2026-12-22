@@ -63,6 +63,8 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 | `vuln` | 标题 `fix: bump vulnerable npm deps to patched versions` | true |
 | `ww-sdk-pin` | 标题前缀 `chore(deps): pin framework_sdk_cli to ` | true |
 | `ww-docs-regen` | 标题 `docs: regenerate wt reference (bot)` | true |
+| `bundle-backfill` | 标题前缀 `chore: actions bundle ` + head `chore/actions-bundle-` | true |
+| `dev-pin-align` | 标题前缀 `chore: align dev nested pins to ` + head `chore/dev-align-nested-pins` | true |
 
 **Gate N1（npm-deps fleet）**
 

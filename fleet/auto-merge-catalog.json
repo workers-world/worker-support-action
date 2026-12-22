@@ -44,6 +44,18 @@
       "autoMerge": true,
       "title": "docs: regenerate wt reference (bot)",
       "headPrefix": "bot/wt-doc-regen"
+    },
+    {
+      "id": "bundle-backfill",
+      "autoMerge": true,
+      "titlePrefix": "chore: actions bundle ",
+      "headPrefix": "chore/actions-bundle-"
+    },
+    {
+      "id": "dev-pin-align",
+      "autoMerge": true,
+      "titlePrefix": "chore: align dev nested pins to ",
+      "headPrefix": "chore/dev-align-nested-pins"
     }
   ]
 }
