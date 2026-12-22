@@ -32,6 +32,9 @@ id="$(node "$CATALOG" match --title "chore: actions bundle actions/v0.2.83 (pins
 id="$(node "$CATALOG" match --title "chore: align dev nested pins to actions/v0.2.82 (WW-303)" --head "chore/dev-align-nested-pins")"
 [[ "$id" == "dev-pin-align" ]] || fail "dev-pin-align match got '$id'"
 
+id="$(node "$CATALOG" match --title "chore: sync worker canonical configs" --head "chore/sync-worker-configs-20261222")"
+[[ "$id" == "config-sync" ]] || fail "config-sync match got '$id'"
+
 id="$(node "$CATALOG" match --title "feat: human feature" --head "cursor/foo")"
 [[ -z "$id" ]] || fail "human PR should not match, got '$id'"
 
@@ -56,5 +59,11 @@ auto="$(node "$CATALOG" auto-merge --id bundle-backfill)"
 
 auto="$(node "$CATALOG" auto-merge --id dev-pin-align)"
 [[ "$auto" == "true" ]] || fail "dev-pin-align autoMerge should be true"
+
+auto="$(node "$CATALOG" auto-merge --id config-sync)"
+[[ "$auto" == "false" ]] || fail "config-sync autoMerge should be false"
+
+id="$(node "$CATALOG" match --title "chore: sync worker canonical configs" --head "feature/manual")"
+[[ -z "$id" ]] || fail "config-sync wrong head should not match, got '$id'"
 
 echo "test-fleet-catalog: ok"

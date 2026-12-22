@@ -1,11 +1,22 @@
 # 每周检查 workers-world org 各仓配置是否偏离 templates/worker/ canonical（biome/npmrc/.github）
-# 以及 compatibility_date 是否过期；漂移/过期在本仓开 issue。
+# 以及 compatibility_date 是否过期。模板领先的漂移由 apply 开 PR（config-sync，autoMerge 先关）；
+# worker-ahead 不覆盖。compat 过期仍开 issue。
 name: Worker config drift
 
 on:
   schedule:
     - cron: "17 3 * * MON"   # 每周一 03:17 UTC
   workflow_dispatch:
+    inputs:
+      repo:
+        description: "仅处理单个仓名（留空则扫描全 org）"
+        required: false
+        type: string
+      dry_run:
+        description: "只打印将开的 PR，不推送"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,15 +34,55 @@ jobs:
           path: templates-src
           sparse-checkout-cone-mode: false
           sparse-checkout: templates
+          fetch-depth: 0
+          token: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Checkout worker-actions bundle
+        uses: actions/checkout@v7
+        with:
+          repository: workers-world/worker-actions
+          path: templates-src/worker-actions
+          fetch-depth: 0
           token: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Check biome/npmrc drift (remote org repos)
         env:
           GH_TOKEN: ${{ secrets.GHA_TOKEN || secrets.GITHUB_TOKEN }}
           TEMPLATES_ROOT: ${{ github.workspace }}/templates-src/templates
+          WORKER_ACTIONS_ROOT: ${{ github.workspace }}/templates-src/worker-actions
+          CLOUDFLARE_WORK_ROOT: ${{ github.workspace }}/templates-src
+          CONFIG_DRIFT_CREATE_ISSUE: "0"
         run: |
           set -euo pipefail
           bash config-drift-check/check-config-drift-remote.sh | tee config-drift.log
+
+      - name: Sync canonical configs and open PRs
+        env:
+          GH_TOKEN: ${{ secrets.GHA_TOKEN }}
+          TEMPLATES_ROOT: ${{ github.workspace }}/templates-src/templates
+          WORKER_ACTIONS_ROOT: ${{ github.workspace }}/templates-src/worker-actions
+          CLOUDFLARE_WORK_ROOT: ${{ github.workspace }}/templates-src
+          FANOUT_BATCH_SIZE: "6"
+          FANOUT_BATCH_MIN_WAIT_SECONDS: "180"
+          FANOUT_BATCH_MAX_WAIT_SECONDS: "1200"
+          FANOUT_WAIT_FOR_CHECKS: "1"
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "::error::secrets.GHA_TOKEN is required to clone private workers-world repos and open PRs (GITHUB_TOKEN cannot access them in this job)." >&2
+            exit 1
+          fi
+          gh auth setup-git
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=(--remote --apply)
+          if [[ -n "${{ inputs.repo }}" ]]; then
+            args+=(--repo "${{ inputs.repo }}")
+          fi
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          bash config-drift-check/sync-worker-configs-remote.sh "${args[@]}" | tee -a config-drift.log
 
       # pipefail 保留脚本真实失败（含 compat 的 clone SKIP / INCOMPLETE）。
       # stale findings 本身 exit 0（与 drift 对称：开 issue / 「完成」）。
