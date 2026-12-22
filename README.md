@@ -6,7 +6,7 @@
 |----------|------|------|
 | [bump-compat-date.yml](.github/workflows/bump-compat-date.yml) | 每月 1 日 | 批量抬升各 Worker `compatibility_date` 并开 PR；是否 auto-merge 见 [fleet catalog](fleet/auto-merge-catalog.json) |
 | [bump-cloudflare-deps.yml](.github/workflows/bump-cloudflare-deps.yml) | 每周一 | peer / lock / ci 兼容闸后升级 Cloudflare npm 依赖并开 PR；Gate N1 auto-merge + 关闭 superseded（WW-239, WW-49） |
-| [config-drift.yml](.github/workflows/config-drift.yml) | 每周一 | biome/npmrc/.github 漂移 + compat 过期检测，本仓开 issue |
+| [config-drift.yml](.github/workflows/config-drift.yml) | 每周一 | biome/npmrc/.github 漂移：模板领先则开 config-sync PR（autoMerge 先关）；compat 过期仍开 issue |
 | [secret-scan.yml](.github/workflows/secret-scan.yml) | 每周二 | gitleaks 全历史扫描 **public** 仓，有发现时脱敏发信 + artifact |
 | [clean-stale-pr-branches.yml](.github/workflows/clean-stale-pr-branches.yml) | 每周一 | 删除 org 已合并 + closed≥30d 未合并 PR head（WW-147；定时真删，手动默认 dry-run） |
 | [vuln-scan.yml](.github/workflows/vuln-scan.yml) | 每周三 | OSV-Scanner 扫描各仓根 npm lockfile 的 CVE 漏洞；可修复项开最小修复版本 PR（lock + smoke 闸；auto-merge 由 catalog 控制），scan_only 模式只开 issue |
@@ -21,7 +21,7 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 |------|------|
 | [bump-compat-date/](bump-compat-date/) | `compatibility_date` 批量升级 |
 | [bump-cloudflare-dependencies/](bump-cloudflare-dependencies/) | Cloudflare npm 依赖升级（peer-aware vitest / pool-workers，开 PR 前 lock + smoke） |
-| [config-drift-check/](config-drift-check/) | 远程 org 配置漂移检查 |
+| [config-drift-check/](config-drift-check/) | 远程 org 配置漂移检查 + canonical 同步开 PR（模板领先才覆盖） |
 | [secret-scan/](secret-scan/) | gitleaks org/单仓扫描 |
 | [pr-branch-cleanup/](pr-branch-cleanup/) | 已合并/陈旧 PR 分支清理 |
 | [vuln-scan/](vuln-scan/) | npm 依赖 CVE 漏洞扫描（OSV）+ 最低修复版本自动升级 |
@@ -45,7 +45,8 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 |------|------|
 | [bump-worker-compat-date.sh](bump-compat-date/bump-worker-compat-date.sh) | `--check` / `--apply` / `--remote --apply` |
 | [bump-cloudflare-npm-deps.sh](bump-cloudflare-dependencies/bump-cloudflare-npm-deps.sh) | `--check --remote` / `--remote --apply`；白名单 [cloudflare-npm-deps.allowlist](bump-cloudflare-dependencies/cloudflare-npm-deps.allowlist)（vitest 等跟 `@cloudflare/vitest-pool-workers` peer） |
-| [check-config-drift-remote.sh](config-drift-check/check-config-drift-remote.sh) | 远程 org 漂移检查 |
+| [check-config-drift-remote.sh](config-drift-check/check-config-drift-remote.sh) | 远程 org 漂移检查（缺 worker-actions bundle 记 INCOMPLETE，不误报 .github 漂移） |
+| [sync-worker-configs-remote.sh](config-drift-check/sync-worker-configs-remote.sh) | `--remote --apply`：闸 1/2 通过后写 biome/npmrc/.github 并开 PR |
 | [scan-secrets.py](secret-scan/scan-secrets.py) | gitleaks org/单仓扫描（默认 public、全历史） |
 | [clean-stale-pr-branches.py](pr-branch-cleanup/clean-stale-pr-branches.py) | 扫描 org 已合并 PR 残留 head；白名单 [pr-branch-cleanup.allowlist](pr-branch-cleanup/pr-branch-cleanup.allowlist) |
 | [bump-vulnerable-npm-deps.sh](vuln-scan/bump-vulnerable-npm-deps.sh) | OSV 扫描 + 漏洞驱动升级：`--remote --check [--create-issue]` / `--remote --apply [--repo] [--dry-run] [--auto-merge]`；lib 单测 [test-vuln-scan-lib.sh](vuln-scan/test-vuln-scan-lib.sh) |
@@ -65,6 +66,7 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 | `ww-docs-regen` | 标题 `docs: regenerate wt reference (bot)` | true |
 | `bundle-backfill` | 标题前缀 `chore: actions bundle ` + head `chore/actions-bundle-` | true |
 | `dev-pin-align` | 标题前缀 `chore: align dev nested pins to ` + head `chore/dev-align-nested-pins` | true |
+| `config-sync` | 标题 `chore: sync worker canonical configs` + head `chore/sync-worker-configs-` | false（先人审几轮） |
 
 **Gate N1（npm-deps fleet）**
 
@@ -92,8 +94,11 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 环境变量（drift/bump）：
 
 - `TEMPLATES_ROOT` — 默认 `$REPO_ROOT/templates`；CI 指向 checkout 的 `cloudflare_work/templates`
+- `WORKER_ACTIONS_ROOT` — worker-actions 检出根（CI 为 `templates-src/worker-actions`）；缺则 `.github` 检查 INCOMPLETE
+- `CLOUDFLARE_WORK_ROOT` — 含 `templates/` 的仓根（CI 为 `templates-src`）
 - `WORKSPACE_ROOT` — 本地 `--apply`/`--check` 扫描根（默认仓库根；meta 仓可设为 `$PWD`）
 - `ISSUE_REPO` — 默认 `workers-world/worker-support-action`
+- `CONFIG_DRIFT_CREATE_ISSUE` — 检查脚本是否开漂移 issue（每周 apply 路径设 `0`）
 
 环境变量（secret scan）：
 

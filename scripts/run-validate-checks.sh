@@ -22,6 +22,8 @@ bash release/test-resolve-release-branch.sh
 test -f bump-cloudflare-dependencies/cloudflare-npm-deps.allowlist
 test -f bump-cloudflare-dependencies/.bump-cloudflare-npm-deps-lib.mjs
 test -f config-drift-check/check-config-drift-remote.sh
+test -f config-drift-check/config-sync-lib.sh
+test -x config-drift-check/sync-worker-configs-remote.sh
 test -x secret-scan/scan-secrets.sh
 bash -n bump-compat-date/bump-worker-compat-date.sh
 bash bump-compat-date/test-bump-worker-compat-date-check-exit.sh
@@ -29,7 +31,10 @@ bash -n bump-cloudflare-dependencies/bump-cloudflare-npm-deps.sh
 bash bump-cloudflare-dependencies/test-bump-cloudflare-npm-deps-lib.sh
 bash bump-cloudflare-dependencies/test-fanout-batch.sh
 bash -n config-drift-check/check-config-drift-remote.sh
+bash -n config-drift-check/config-sync-lib.sh
+bash -n config-drift-check/sync-worker-configs-remote.sh
 bash config-drift-check/test-check-config-drift-remote.sh
+bash config-drift-check/test-config-sync-gates.sh
 bash -n secret-scan/scan-secrets.sh
 maybe_py_compile secret-scan/scan-secrets.py
 maybe_py_compile pr-branch-cleanup/clean-stale-pr-branches.py

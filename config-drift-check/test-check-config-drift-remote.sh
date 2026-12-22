@@ -25,6 +25,16 @@ assert_eq() {
 bash -n "$SCRIPT"
 
 assert_contains "gh auth setup-git" "must configure git auth when GH_TOKEN is set"
+assert_contains "config_sync_probe_github_bundle" "must probe github bundle before scanning"
+assert_contains "missing bundle templates" "must treat missing bundle as INCOMPLETE, not drift"
+assert_contains "GITHUB_CHECK_INCOMPLETE" "must track github bundle incomplete during scan"
+if grep -q 'sync-worker-github-configs.py" --check-one .*2>/dev/null' "$SCRIPT"; then
+  echo "FAIL: --check-one must not swallow stderr (missing bundle would look like drift)" >&2
+  exit 1
+fi
+assert_contains "templates-src/worker-actions" "workflow must checkout worker-actions next to templates" "$WORKFLOW"
+assert_contains "sync-worker-configs-remote.sh" "workflow must apply config-sync PRs" "$WORKFLOW"
+assert_contains 'CONFIG_DRIFT_CREATE_ISSUE: "0"' "weekly apply path must not open drift issue before PRs" "$WORKFLOW"
 assert_contains "CLONE_SKIP_COUNT" "must count clone SKIP"
 assert_contains "INCOMPLETE:" "must emit INCOMPLETE summary on partial coverage"
 assert_contains "exit 1" "must non-zero exit on incomplete coverage"
