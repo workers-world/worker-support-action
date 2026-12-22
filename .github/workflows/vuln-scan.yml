@@ -1,6 +1,6 @@
 # OSV 驱动的 npm 依赖 CVE 漏洞扫描 + 最小修复版本自动升级 PR（vuln-scan）。
 # 每周三全 org 扫描根 npm lockfile；有可修复项时开 `chore/fix-vulnerable-deps-*` PR
-# （lock 刷新 + pre-PR smoke 兼容闸，WW-239 同款；--auto-merge 默认关，人工审）。
+# （lock 刷新 + pre-PR smoke 兼容闸，WW-239 同款；auto-merge 由 fleet catalog 控制）。
 # scan_only 模式只扫描并在 ISSUE_REPO 开 issue。复用 bump-cloudflare-deps 的通知模式。
 name: Vulnerable npm deps scan
 

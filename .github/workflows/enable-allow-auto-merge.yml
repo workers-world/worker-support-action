@@ -1,0 +1,52 @@
+# 幂等打开 workers-world 各仓 Allow auto-merge（保留 squash），供 fleet bot PR 的 gh pr merge --auto 生效。
+name: Enable allow auto-merge
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "仅处理单个仓名（留空则扫描全 org）"
+        required: false
+        type: string
+      dry_run:
+        description: "只打印将改的仓设置，不 PATCH"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  enable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable Allow auto-merge on org repos
+        env:
+          GH_TOKEN: ${{ secrets.GHA_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "::error::secrets.GHA_TOKEN is required to read/patch repo settings." >&2
+            exit 1
+          fi
+          args=()
+          if [[ -n "${{ inputs.repo }}" ]]; then
+            args+=(--repo "${{ inputs.repo }}")
+          fi
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          bash fleet/enable-allow-auto-merge.sh "${args[@]}" | tee enable-allow-auto-merge.log
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "## enable-allow-auto-merge summary" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f enable-allow-auto-merge.log ]]; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -80 enable-allow-auto-merge.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -1,4 +1,4 @@
-# 每月批量抬升 workers-world org 各 Worker 的 compatibility_date 并开 PR（不 auto-merge）。
+# 每月批量抬升 workers-world org 各 Worker 的 compatibility_date 并开 PR（catalog autoMerge 默认开）。
 # 文档：workers-world-dot-github/docs/worker-compat-date.md
 name: Bump compatibility_date
 

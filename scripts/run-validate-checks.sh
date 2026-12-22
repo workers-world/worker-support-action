@@ -41,7 +41,18 @@ test -f .github/workflows/config-drift.yml
 test -f .github/workflows/secret-scan.yml
 test -f .github/workflows/clean-stale-pr-branches.yml
 test -f .github/workflows/vuln-scan.yml
+test -f .github/workflows/fleet-merge-ready.yml
+test -f .github/workflows/enable-allow-auto-merge.yml
 test -f .github/workflows/tag-release.yml
+test -f fleet/auto-merge-catalog.json
+test -f fleet/catalog.mjs
+test -x fleet/enable-fleet-automerge.sh
+test -x fleet/enable-allow-auto-merge.sh
+test -x fleet/merge-ready-prs.sh
+bash -n fleet/enable-fleet-automerge.sh
+bash -n fleet/enable-allow-auto-merge.sh
+bash -n fleet/merge-ready-prs.sh
+bash fleet/test-fleet-catalog.sh
 node -e "const v=require('./package.json').version; if(!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(String(v))) { console.error('package.json version 须为 X.Y.Z，当前: '+v); process.exit(1); }"
 node -e "const m=require('./.ww-repo.json'); if(m.type!=='action') { console.error('.ww-repo.json type 应为 action，当前: '+m.type); process.exit(1); }"
 test -x vuln-scan/bump-vulnerable-npm-deps.sh

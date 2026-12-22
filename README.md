@@ -4,12 +4,14 @@
 
 | Workflow | 频率 | 作用 |
 |----------|------|------|
-| [bump-compat-date.yml](.github/workflows/bump-compat-date.yml) | 每月 1 日 | 批量抬升各 Worker `compatibility_date` 并开 PR |
+| [bump-compat-date.yml](.github/workflows/bump-compat-date.yml) | 每月 1 日 | 批量抬升各 Worker `compatibility_date` 并开 PR；是否 auto-merge 见 [fleet catalog](fleet/auto-merge-catalog.json) |
 | [bump-cloudflare-deps.yml](.github/workflows/bump-cloudflare-deps.yml) | 每周一 | peer / lock / ci 兼容闸后升级 Cloudflare npm 依赖并开 PR；Gate N1 auto-merge + 关闭 superseded（WW-239, WW-49） |
 | [config-drift.yml](.github/workflows/config-drift.yml) | 每周一 | biome/npmrc/.github 漂移 + compat 过期检测，本仓开 issue |
 | [secret-scan.yml](.github/workflows/secret-scan.yml) | 每周二 | gitleaks 全历史扫描 **public** 仓，有发现时脱敏发信 + artifact |
 | [clean-stale-pr-branches.yml](.github/workflows/clean-stale-pr-branches.yml) | 每周一 | 删除 org 已合并 + closed≥30d 未合并 PR head（WW-147；定时真删，手动默认 dry-run） |
-| [vuln-scan.yml](.github/workflows/vuln-scan.yml) | 每周三 | OSV-Scanner 扫描各仓根 npm lockfile 的 CVE 漏洞；可修复项开最小修复版本 PR（lock + smoke 闸，auto-merge 默认关），scan_only 模式只开 issue |
+| [vuln-scan.yml](.github/workflows/vuln-scan.yml) | 每周三 | OSV-Scanner 扫描各仓根 npm lockfile 的 CVE 漏洞；可修复项开最小修复版本 PR（lock + smoke 闸；auto-merge 由 catalog 控制），scan_only 模式只开 issue |
+| [enable-allow-auto-merge.yml](.github/workflows/enable-allow-auto-merge.yml) | 手动 | 幂等打开 org 仓 Allow auto-merge（保留 squash） |
+| [fleet-merge-ready.yml](.github/workflows/fleet-merge-ready.yml) | 每天 + 手动 | catalog 允许的 bot PR 在 checks 绿后 squash 合入；补 `--auto` 漏网 |
 
 Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/workers-world/cloudflare_work) 的 `templates/`（drift/bump workflow 内 sparse checkout）。
 
@@ -24,6 +26,7 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 | [pr-branch-cleanup/](pr-branch-cleanup/) | 已合并/陈旧 PR 分支清理 |
 | [vuln-scan/](vuln-scan/) | npm 依赖 CVE 漏洞扫描（OSV）+ 最低修复版本自动升级 |
 | [release/](release/) | 发布轨分支解析（bump 脚本共用） |
+| [fleet/](fleet/) | bot PR 类型目录 + auto-merge / 收口脚本 |
 
 ## 环境
 
@@ -47,9 +50,23 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 | [clean-stale-pr-branches.py](pr-branch-cleanup/clean-stale-pr-branches.py) | 扫描 org 已合并 PR 残留 head；白名单 [pr-branch-cleanup.allowlist](pr-branch-cleanup/pr-branch-cleanup.allowlist) |
 | [bump-vulnerable-npm-deps.sh](vuln-scan/bump-vulnerable-npm-deps.sh) | OSV 扫描 + 漏洞驱动升级：`--remote --check [--create-issue]` / `--remote --apply [--repo] [--dry-run] [--auto-merge]`；lib 单测 [test-vuln-scan-lib.sh](vuln-scan/test-vuln-scan-lib.sh) |
 
+**Fleet bot PR 类型目录**
+
+权威文件：[fleet/auto-merge-catalog.json](fleet/auto-merge-catalog.json)。关某类自动合入只改该类型的 `autoMerge`。开 PR 后打 `fleet:<id>`；`autoMerge=true` 时再打 `fleet:ready` 并启用 squash auto-merge。`--auto` 失败打 `::error::`，不再只 WARN。现网漏网由 [fleet-merge-ready.yml](.github/workflows/fleet-merge-ready.yml) squash 收口。sch1 / 人手 feature PR 不打这些标签，不会被合。
+
+| id | 识别 | 默认 autoMerge |
+|----|------|----------------|
+| `npm-deps` | 标题 `chore: bump Cloudflare npm deps (peer-aware)` | true |
+| `actions-pin` | 标题前缀 `chore: bump worker-actions pins to ` | true |
+| `compat-date` | 标题前缀 `chore: bump compatibility_date 至 ` | true |
+| `sdk-pin` | 标题前缀 `chore(deps): bump ` | true |
+| `vuln` | 标题 `fix: bump vulnerable npm deps to patched versions` | true |
+| `ww-sdk-pin` | 标题前缀 `chore(deps): pin framework_sdk_cli to ` | true |
+| `ww-docs-regen` | 标题 `docs: regenerate wt reference (bot)` | true |
+
 **Gate N1（npm-deps fleet）**
 
-- 开 PR 成功后：`gh pr merge --auto --squash` + 标签 `fleet:ready`；destin 上 required checks 全绿后无人值守合并。
+- 开 PR 成功后：走 [fleet/enable-fleet-automerge.sh](fleet/enable-fleet-automerge.sh)（catalog `npm-deps`）；destin 上 checks 全绿后无人值守合并。
 - 每周 bump 同轮关闭 DIRTY / behind / 较旧 `chore/bump-cloudflare-npm-deps-*` head（`disposition: superseded`）。WW-239 peer/lock/smoke 闸仍在开 PR 前执行，未改动。
 
 **bump-cloudflare-npm-deps 兼容闸（WW-239）**
@@ -65,9 +82,9 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 - 检测：[osv-scanner](https://github.com/google/osv-scanner)（pinned `v2.7.1`，workflow 安装；本地可 `OSV_SCANNER_BIN` 覆盖）对根 npm lockfile（`package-lock.json` / `npm-shrinkwrap.json`）全量传递依赖扫描；pnpm/yarn lockfile 与嵌套子包不在 v1 范围（v1 仅根 npm lock）。
 - 修复（`--remote --apply`）：直接依赖精确 pin 到**最低修复版本**；传递依赖写 `package.json` `overrides`；随后同 WW-239 闸：`update_lockfile` 必须成功 + `npm ci` + check/test/lint smoke，不通过则不建 PR（BLOCK + 汇总 issue）。
 - PR head `chore/fix-vulnerable-deps-<date>`、标题 `fix: bump vulnerable npm deps to patched versions`；同轮关闭 DIRTY / behind / 被较新 head 取代的同族 PR（`disposition: superseded`）。
-- Gate N1 auto-merge **默认关**（人工审）；显式 `--auto-merge` 才启用 squash auto-merge + `fleet:ready`。
+- Gate N1 auto-merge 由 catalog `vuln.autoMerge` 控制（默认 true）；`--auto-merge` 旗标保留兼容、不再作为开关。
 - `--check --remote --create-issue`：只扫描并在本仓开 issue（无修复版本的漏洞单独列出）。
-- `--auto-merge` 未开时 PR 等人审；误报可用 `OSV_SCANNER_EXTRA_ARGS='--config=...'` 接 [osv-scanner config](https://google.github.io/osv-scanner/configuration/) 豁免。
+- 若把 catalog `vuln.autoMerge` 改为 false，该类 PR 只打类型标签、等人审。误报可用 `OSV_SCANNER_EXTRA_ARGS='--config=...'` 接 [osv-scanner config](https://google.github.io/osv-scanner/configuration/) 豁免。
 - fixture / 单测：`vuln-scan/test-vuln-scan-lib.sh`（direct / transitive overrides / dev dep / 未受影响 / 无修复版本）。
 
 环境变量（drift/bump）：

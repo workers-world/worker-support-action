@@ -358,13 +358,19 @@ open_remote_pr() {
   git -C "$repo_dir" add "$file"
   git -C "$repo_dir" commit -m "chore: bump compatibility_date 至 ${new_date}" --quiet
   git -C "$repo_dir" push -u origin "$bump_branch" --quiet
+  gh label create "fleet:compat-date" --repo "workers-world/$name" --color "1D76DB" \
+    --description "Fleet bot PR type compat-date" >/dev/null 2>&1 || true
   pr_url="$(gh pr create \
     --repo "workers-world/$name" \
     --base "$branch" \
     --head "$bump_branch" \
     --title "chore: bump compatibility_date 至 ${new_date}" \
+    --label "fleet:compat-date" \
     --body "$(pr_body "$new_date")")"
   echo "PR $name: $pr_url" >&2
+  if ! bash "$REPO_ROOT/fleet/enable-fleet-automerge.sh" --repo "$name" --pr "$pr_url" --type compat-date; then
+    echo "FLEET_AUTOMERGE_FAIL $name: $pr_url" >&2
+  fi
   echo "$pr_url"
 }
 
