@@ -28,10 +28,14 @@ export function loadCatalog(path = process.env.FLEET_CATALOG_PATH || DEFAULT_CAT
   return raw;
 }
 
-/** @param {FleetType} type @param {string} title @param {string} [head] */
+/**
+ * @param {FleetType} type
+ * @param {string} title PR title
+ * @param {string} [head] PR head branch
+ */
 export function typeMatches(type, title, head = "") {
   const t = String(title || "");
-  const h = String(head || "");
+  const h = String(head);
   let titleOk = false;
   if (type.title) titleOk = t === type.title;
   else if (type.titlePrefix) titleOk = t.startsWith(type.titlePrefix);
@@ -59,7 +63,10 @@ export function matchFleetType(catalog, pr) {
   return null;
 }
 
-/** @param {FleetCatalog} catalog @param {string} id */
+/**
+ * @param {FleetCatalog} catalog
+ * @param {string} id fleet type id
+ */
 export function findType(catalog, id) {
   return catalog.types.find((t) => t.id === id) || null;
 }

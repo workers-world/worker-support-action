@@ -8,7 +8,6 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {
