@@ -4,7 +4,7 @@
 
 | Workflow | 频率 | 作用 |
 |----------|------|------|
-| [bump-compat-date.yml](.github/workflows/bump-compat-date.yml) | 每月 1 日 | 批量抬升各 Worker `compatibility_date` 并开 PR；是否 auto-merge 见 [fleet catalog](fleet/auto-merge-catalog.json) |
+| [bump-compat-date.yml](.github/workflows/bump-compat-date.yml) | 每月 1 日 | 批量抬升各 Worker `compatibility_date` 并开 PR；是否 auto-merge 见 [fleet catalog](fleet/auto-merge.catalog.json) |
 | [bump-cloudflare-deps.yml](.github/workflows/bump-cloudflare-deps.yml) | 每周一 | peer / lock / ci 兼容闸后升级 Cloudflare npm 依赖并开 PR；Gate N1 auto-merge + 关闭 superseded（WW-239, WW-49） |
 | [config-drift.yml](.github/workflows/config-drift.yml) | 每周一 | biome/npmrc/.github 漂移：模板领先则开 config-sync PR（autoMerge 先关）；compat 过期仍开 issue |
 | [secret-scan.yml](.github/workflows/secret-scan.yml) | 每周二 | gitleaks 全历史扫描 **public** 仓，有发现时脱敏发信 + artifact |
@@ -14,6 +14,25 @@
 | [fleet-merge-ready.yml](.github/workflows/fleet-merge-ready.yml) | 每天 + 手动 | catalog 允许的 bot PR 在 checks 绿后 squash 合入；补 `--auto` 漏网 |
 
 Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/workers-world/cloudflare_work) 的 `templates/`（drift/bump workflow 内 sparse checkout）。
+
+## 该改哪个文件
+
+名单文件统一为 **`<对象>.<角色>`**（`#` 注释、空行忽略）：
+
+| 角色 | 含义 |
+|------|------|
+| `.allowlist` | 要处理 / 要保留 |
+| `.exclude` | 跳过 |
+| `.catalog.json` | 结构化配置（不是一行一名） |
+
+| 想改什么 | 编辑 |
+|----------|------|
+| 每周 bump 哪些 **npm 包** | [bump-cloudflare-dependencies/packages.allowlist](bump-cloudflare-dependencies/packages.allowlist) |
+| 哪些 **仓** 一律不扫 | [repos.exclude](repos.exclude)（bump / vuln / secret-scan / 分支清理共用） |
+| 哪些 **分支** 永不删 | [pr-branch-cleanup/branches.allowlist](pr-branch-cleanup/branches.allowlist) |
+| 哪类 bot PR **自动合入** | [fleet/auto-merge.catalog.json](fleet/auto-merge.catalog.json) 里该类型的 `autoMerge` |
+
+不要在脚本里再硬编码仓名或包名。SDK pin 不走这份名单，走 `ww wt bump-sdk`。
 
 ## 目录（按能力）
 
@@ -44,16 +63,16 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 | 脚本 | 说明 |
 |------|------|
 | [bump-worker-compat-date.sh](bump-compat-date/bump-worker-compat-date.sh) | `--check` / `--apply` / `--remote --apply` |
-| [bump-cloudflare-npm-deps.sh](bump-cloudflare-dependencies/bump-cloudflare-npm-deps.sh) | `--check --remote` / `--remote --apply`；白名单 [cloudflare-npm-deps.allowlist](bump-cloudflare-dependencies/cloudflare-npm-deps.allowlist)（vitest 等跟 `@cloudflare/vitest-pool-workers` peer） |
+| [bump-cloudflare-npm-deps.sh](bump-cloudflare-dependencies/bump-cloudflare-npm-deps.sh) | `--check --remote` / `--remote --apply`；包名单 [packages.allowlist](bump-cloudflare-dependencies/packages.allowlist)（vitest 等跟 `@cloudflare/vitest-pool-workers` peer） |
 | [check-config-drift-remote.sh](config-drift-check/check-config-drift-remote.sh) | 远程 org 漂移检查（缺 worker-actions bundle 记 INCOMPLETE，不误报 .github 漂移） |
 | [sync-worker-configs-remote.sh](config-drift-check/sync-worker-configs-remote.sh) | `--remote --apply`：闸 1/2 通过后写 biome/npmrc/.github 并开 PR |
 | [scan-secrets.py](secret-scan/scan-secrets.py) | gitleaks org/单仓扫描（默认 public、全历史） |
-| [clean-stale-pr-branches.py](pr-branch-cleanup/clean-stale-pr-branches.py) | 扫描 org 已合并 PR 残留 head；白名单 [pr-branch-cleanup.allowlist](pr-branch-cleanup/pr-branch-cleanup.allowlist) |
+| [clean-stale-pr-branches.py](pr-branch-cleanup/clean-stale-pr-branches.py) | 扫描 org 已合并 PR 残留 head；保留分支 [branches.allowlist](pr-branch-cleanup/branches.allowlist) |
 | [bump-vulnerable-npm-deps.sh](vuln-scan/bump-vulnerable-npm-deps.sh) | OSV 扫描 + 漏洞驱动升级：`--remote --check [--create-issue]` / `--remote --apply [--repo] [--dry-run] [--auto-merge]`；lib 单测 [test-vuln-scan-lib.sh](vuln-scan/test-vuln-scan-lib.sh) |
 
 **Fleet bot PR 类型目录**
 
-权威文件：[fleet/auto-merge-catalog.json](fleet/auto-merge-catalog.json)。关某类自动合入只改该类型的 `autoMerge`。开 PR 后打 `fleet:<id>`；`autoMerge=true` 时再打 `fleet:ready` 并启用 squash auto-merge。`--auto` 失败打 `::error::`，不再只 WARN。现网漏网由 [fleet-merge-ready.yml](.github/workflows/fleet-merge-ready.yml) squash 收口。sch1 / 人手 feature PR 不打这些标签，不会被合。
+权威文件：[fleet/auto-merge.catalog.json](fleet/auto-merge.catalog.json)。关某类自动合入只改该类型的 `autoMerge`。开 PR 后打 `fleet:<id>`；`autoMerge=true` 时再打 `fleet:ready` 并启用 squash auto-merge。`--auto` 失败打 `::error::`，不再只 WARN。现网漏网由 [fleet-merge-ready.yml](.github/workflows/fleet-merge-ready.yml) squash 收口。sch1 / 人手 feature PR 不打这些标签，不会被合。
 
 | id | 识别 | 默认 autoMerge |
 |----|------|----------------|
@@ -76,7 +95,7 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 **bump-cloudflare-npm-deps 兼容闸（WW-239）**
 
 - `vitest` / `@vitest/coverage-v8` / `vite`：读目标仓 `@cloudflare/vitest-pool-workers` 的 `peerDependencies`，选满足 peer 的最高版本（非 npm `latest` 跨 major）。
-- 其它 allowlist 包：默认 `npm latest`，但**无 peer 信息时不跨 major**，除非行内带 `allowMajor`（如 `wrangler`）。
+- `packages.allowlist` 中其它包：默认 `npm latest`，但**无 peer 信息时不跨 major**，除非行内带 `allowMajor`（如 `wrangler`）。
 - 开 PR 前：`update_lockfile` 必须成功（默认禁止 package.json-only；仅 `--allow-package-json-only` 可恢复旧行为）；随后 `npm ci`（或 pnpm/yarn 等价）及存在的 `check` / `test` / `lint` 脚本。
 - fixture / 单测：`bump-cloudflare-dependencies/test-bump-cloudflare-npm-deps-lib.sh`（counter / lib-newbook / invest-rss 等历史形态）。
 - 全 org 开 PR 时默认**分批扇出**（`fanout-batch-lib.sh`）：每批最多 6 个 PR（`FANOUT_BATCH_SIZE`），批间至少等待 180s（`FANOUT_BATCH_MIN_WAIT_SECONDS`），并可选轮询上一批 PR 的 checks（`FANOUT_WAIT_FOR_CHECKS=1`）。`--repo` 单仓不受影响。单测：`test-fanout-batch.sh`。
@@ -104,7 +123,7 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 
 - `INPUT_ORG` / `INPUT_REPO` — org 全扫或单仓
 - `INPUT_VISIBILITY` — 默认 `public`
-- `INPUT_EXCLUDE_FILE` — 默认 `secret-scan/exclude-secrets.txt`（相对 cwd）或脚本同目录 `exclude-secrets.txt`
+- `INPUT_EXCLUDE_FILE` — 默认仓根 [repos.exclude](repos.exclude)
 - `GITLEAKS_BIN` — 默认 `gitleaks`（workflow 安装到 `/usr/local/bin/gitleaks`）
 - `INPUT_CREATE_ISSUE` — 有发现时在本仓开 issue（body 已脱敏）
 

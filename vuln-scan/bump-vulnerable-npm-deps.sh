@@ -15,6 +15,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=../release/resolve-release-branch.sh
 source "$REPO_ROOT/release/resolve-release-branch.sh"
+# shellcheck source=../release/lists-lib.sh
+source "$REPO_ROOT/release/lists-lib.sh"
 VULN_LIB_MJS="$SCRIPT_DIR/.vuln-scan-lib.mjs"
 ISSUE_REPO="${ISSUE_REPO:-workers-world/worker-support-action}"
 OSV_SCANNER_BIN="${OSV_SCANNER_BIN:-osv-scanner}"
@@ -24,8 +26,6 @@ OSV_SCANNER_EXTRA_ARGS="${OSV_SCANNER_EXTRA_ARGS:-}"
 readonly VULN_DEPS_PR_TITLE='fix: bump vulnerable npm deps to patched versions'
 readonly VULN_DEPS_BRANCH_PREFIX='chore/fix-vulnerable-deps-'
 readonly SUPERSEDE_COMMENT=$'disposition: superseded\n\nGate N1: closing dirty, behind destin, or superseded by a newer `chore/fix-vulnerable-deps-*` head. The weekly vuln scan will open a clean PR when the lock/smoke gates pass.\n\nAutomation: workers-world/worker-support-action'
-
-EXCLUDE=(cloudflare-os docs-site r2-image-transform-worker aws_hub_to_r2_worker cloudflare-docs framework_sdk_worker)
 
 MODE="check"
 REMOTE=0
@@ -107,14 +107,10 @@ if ! command -v "$OSV_SCANNER_BIN" >/dev/null 2>&1; then
   echo "找不到 osv-scanner（可设 OSV_SCANNER_BIN 指向可执行文件）" >&2
   exit 1
 fi
+load_repos_exclude "$REPO_ROOT"
 
 is_excluded() {
-  local name="$1"
-  local e
-  for e in "${EXCLUDE[@]}"; do
-    [[ "$name" == "$e" ]] && return 0
-  done
-  return 1
+  name_in_list "$1"
 }
 
 ensure_gh_git_auth() {

@@ -15,9 +15,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=../release/resolve-release-branch.sh
 source "$REPO_ROOT/release/resolve-release-branch.sh"
+# shellcheck source=../release/lists-lib.sh
+source "$REPO_ROOT/release/lists-lib.sh"
 # shellcheck source=fanout-batch-lib.sh
 source "$SCRIPT_DIR/fanout-batch-lib.sh"
-ALLOWLIST_FILE="${ALLOWLIST_FILE:-$SCRIPT_DIR/cloudflare-npm-deps.allowlist}"
+ALLOWLIST_FILE="${ALLOWLIST_FILE:-$SCRIPT_DIR/packages.allowlist}"
 ISSUE_REPO="${ISSUE_REPO:-workers-world/worker-support-action}"
 LIB_MJS="$SCRIPT_DIR/.bump-cloudflare-npm-deps-lib.mjs"
 
@@ -25,9 +27,6 @@ LIB_MJS="$SCRIPT_DIR/.bump-cloudflare-npm-deps-lib.mjs"
 readonly NPM_DEPS_PR_TITLE='chore: bump Cloudflare npm deps (peer-aware)'
 readonly NPM_DEPS_BRANCH_PREFIX='chore/bump-cloudflare-npm-deps-'
 readonly SUPERSEDE_COMMENT=$'disposition: superseded\n\nGate N1: closing dirty, behind destin, or superseded by a newer `chore/bump-cloudflare-npm-deps-*` head. The weekly bump (or a fresh apply) will open a clean PR when WW-239 peer/lock/smoke gates pass.\n\nAutomation: workers-world/worker-support-action'
-
-EXCLUDE=(cloudflare-os docs-site r2-image-transform-worker aws_hub_to_r2_worker cloudflare-docs framework_sdk_worker)
-LOCAL_EXCLUDE=(templates framework_sdk_worker cloudflare-os docs-site r2-image-transform-worker aws_hub_to_r2_worker cloudflare-docs)
 
 MODE="check"
 REMOTE=0
@@ -57,10 +56,11 @@ usage() {
   --create-blocked-issue  --apply 时汇总 lock/ci/peer 阻断仓并开说明 issue
   --allow-package-json-only  lock 失败仍提交 package.json（默认关闭，WW-239）
   --dry-run            只打印将改动的内容
-  --allowlist FILE     依赖白名单（默认 cloudflare-npm-deps.allowlist）
+  --allowlist FILE     包名单（默认 packages.allowlist；别名 --packages）
 
 环境:
-  ALLOWLIST_FILE       白名单路径
+  ALLOWLIST_FILE       packages.allowlist 路径
+  REPOS_EXCLUDE_FILE   repos.exclude 路径（默认仓根）
   GH_TOKEN             gh CLI、clone 私有仓、开 PR（org PAT）
   NODE_AUTH_TOKEN      GitHub Packages（通常与 GH_TOKEN 相同；见各仓 .npmrc）
   SMOKE_TIMEOUT        开 PR 前 npm ci / check / test / lint 超时秒数（默认 600）
@@ -84,7 +84,7 @@ while [[ $# -gt 0 ]]; do
     --create-blocked-issue) CREATE_BLOCKED_ISSUE=1; shift ;;
     --close-superseded) CLOSE_SUPERSEDED=1; shift ;;
     --allow-package-json-only) ALLOW_PACKAGE_JSON_ONLY=1; shift ;;
-    --allowlist)
+    --allowlist|--packages)
       ALLOWLIST_FILE="${2:?}"
       shift 2
       ;;
@@ -116,21 +116,17 @@ if [[ "$CLOSE_SUPERSEDED" -eq 1 && "$REMOTE" -eq 0 ]]; then
 fi
 
 if [[ ! -f "$ALLOWLIST_FILE" ]]; then
-  echo "缺少 allowlist: $ALLOWLIST_FILE" >&2
+  echo "缺少 packages.allowlist: $ALLOWLIST_FILE" >&2
   exit 1
 fi
+load_repos_exclude "$REPO_ROOT"
 
 read_allowlist() {
-  grep -v '^[[:space:]]*#' "$ALLOWLIST_FILE" | grep -v '^[[:space:]]*$' | awk '{print $1}' || true
+  list_file_names "$ALLOWLIST_FILE"
 }
 
 is_excluded() {
-  local name="$1"
-  local e
-  for e in "${EXCLUDE[@]}"; do
-    [[ "$name" == "$e" ]] && return 0
-  done
-  return 1
+  name_in_list "$1"
 }
 
 ensure_gh_git_auth() {
@@ -230,7 +226,7 @@ pr_body() {
   upgrade_summary="$(format_upgrade_summary_md "$repo_dir")"
   cat <<EOF
 ## Summary
-- 将 Cloudflare 相关 npm 依赖升至 **peer / semver 兼容** 的最高版本（见 \`cloudflare-npm-deps.allowlist\`，WW-239）
+- 将 Cloudflare 相关 npm 依赖升至 **peer / semver 兼容** 的最高版本（见 \`packages.allowlist\`，WW-239）
 - Lockfile 刷新: **${lock_result}**
 - 开 PR 前 smoke（\`npm ci\` + 仓内 check/test/lint）: **${smoke_result}**
 

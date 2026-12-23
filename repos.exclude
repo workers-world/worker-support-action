@@ -1,0 +1,9 @@
+# repos.exclude — org 运维一律跳过这些仓（短名）。
+# 共用：bump-cloudflare-deps / vuln-scan / secret-scan / pr-branch-cleanup。
+# 约定：<对象>.exclude = 跳过；不要再在脚本里硬编码仓名。
+cloudflare-os
+docs-site
+r2-image-transform-worker
+aws_hub_to_r2_worker
+cloudflare-docs
+framework_sdk_worker

@@ -1,0 +1,7 @@
+# branches.allowlist — 永不删除的分支名或 glob（fnmatch，* 匹配任意字符）。
+# 约定：<对象>.allowlist = 要保留 / 要处理。故意不含 cursor/* 等 agent 分支。
+main
+master
+gh-pages
+dev_*
+release/*
