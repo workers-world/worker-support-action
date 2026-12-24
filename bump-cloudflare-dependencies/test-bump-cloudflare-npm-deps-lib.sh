@@ -3,7 +3,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ALLOWLIST="$SCRIPT_DIR/cloudflare-npm-deps.allowlist"
+ALLOWLIST="$SCRIPT_DIR/packages.allowlist"
 LIB="$SCRIPT_DIR/.bump-cloudflare-npm-deps-lib.mjs"
 FIXTURES="$SCRIPT_DIR/fixtures"
 

@@ -22,11 +22,11 @@ on:
         required: false
         type: string
       exclude_repos:
-        description: "额外排除仓（逗号分隔短名，叠加 exclude-pr-branch-cleanup.txt）"
+        description: "额外排除仓（逗号分隔短名，叠加 repos.exclude）"
         required: false
         type: string
       extra_allowlist:
-        description: "额外永不删除分支 glob（逗号分隔，叠加 pr-branch-cleanup.allowlist）"
+        description: "额外永不删除分支 glob（逗号分隔，叠加 pr-branch-cleanup/branches.allowlist）"
         required: false
         type: string
       stale_closed_days:

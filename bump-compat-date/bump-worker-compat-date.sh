@@ -41,7 +41,8 @@ usage() {
   ./bump-worker-compat-date.sh --remote --apply [--date YYYY-MM-DD] [--repo NAME] [--dry-run]
 
 选项:
-  --check              列出 compatibility_date 早于阈值的仓（默认 30 天前；有过期仍 exit 0）
+  --check              列出 compatibility_date 早于阈值的仓（默认 30 天前；有过期仍 exit 0；
+                       gh issue create 失败 exit 2；残缺覆盖 exit 1）
   --apply              改写 wrangler.toml / wrangler.jsonc（只抬升不降低）
   --remote             遍历 workers-world org（clone + 开 PR）
   --date YYYY-MM-DD    目标日期（默认今天 UTC）
@@ -426,7 +427,7 @@ run_remote() {
 }
 
 run_check_local() {
-  local stale_count=0
+  local stale_count=0 issue_create_rc=0
   local dir w threshold
   local -a stale_lines=()
   threshold="$(days_ago "$MAX_AGE_DAYS")"
@@ -453,24 +454,28 @@ run_check_local() {
   fi
   echo "local check: $stale_count stale (threshold=$threshold, max_age=${MAX_AGE_DAYS}d)"
   if [[ "$CREATE_ISSUE" -eq 1 && "$stale_count" -gt 0 && "${GH_TOKEN:-}" != "" ]] && command -v gh >/dev/null 2>&1; then
-    gh issue create \
+    if ! gh issue create \
       --repo "$ISSUE_REPO" \
       --title "compat_date 过期：${stale_count} 个本地路径" \
       --body "运行 \`bump-compat-date/bump-worker-compat-date.sh --apply\` 或 workflow_dispatch [bump-compat-date.yml](https://github.com/${ISSUE_REPO}/actions/workflows/bump-compat-date.yml)。
 
 过期清单（本地共置）：
 $(printf '%s\n' "${stale_lines[@]}")" \
-      >/dev/null
-    echo "issue created (local stale)"
+      >/dev/null; then
+      echo "FAIL: gh issue create failed (local stale)"
+      issue_create_rc=2
+    else
+      echo "issue created (local stale)"
+    fi
   fi
   # Findings are reported via stdout / --create-issue. Do not fail the check on
   # stale_count>0 — same contract as check-config-drift-remote.sh (drift found → 0).
   # Infra errors still fail via set -e. Weekly stale findings → job success / 「完成」.
-  return 0
+  return "$issue_create_rc"
 }
 
 run_check_remote() {
-  local workdir stale_count=0 repo_count=0 listed_count=0 clone_skip_count=0
+  local workdir stale_count=0 repo_count=0 listed_count=0 clone_skip_count=0 issue_create_rc=0
   local -a stale_lines=()
   local -a repo_names=()
   local clone_skip_report="" list_out="" name=""
@@ -531,17 +536,25 @@ run_check_remote() {
 
   # 残缺覆盖下不开 issue（与 drift 一致）；完整覆盖才报告过期清单。
   if [[ $coverage_incomplete -eq 0 && "$CREATE_ISSUE" -eq 1 && "$stale_count" -gt 0 && "${GH_TOKEN:-}" != "" ]] && command -v gh >/dev/null 2>&1; then
-    gh issue create \
+    if ! gh issue create \
       --repo "$ISSUE_REPO" \
       --title "compat_date 过期：${stale_count} 个仓" \
       --body "修复：\`workflow_dispatch\` 触发 [bump-compat-date.yml](https://github.com/${ISSUE_REPO}/actions/workflows/bump-compat-date.yml)，或 \`bump-compat-date/bump-worker-compat-date.sh --remote --apply\`。
 
 过期清单：
 $(printf '%s\n' "${stale_lines[@]}")" \
-      >/dev/null
-    echo "issue created (remote stale)"
+      >/dev/null; then
+      echo "FAIL: gh issue create failed (remote stale)"
+      issue_create_rc=2
+    else
+      echo "issue created (remote stale)"
+    fi
   fi
   cleanup_workdir "$workdir"
+
+  if [[ $issue_create_rc -eq 2 ]]; then
+    return 2
+  fi
 
   if [[ $coverage_incomplete -eq 1 ]]; then
     # stdout so workflow `tee` captures INCOMPLETE into config-drift.log / failure mail.

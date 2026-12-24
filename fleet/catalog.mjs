@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_CATALOG_PATH = join(HERE, "auto-merge-catalog.json");
+export const DEFAULT_CATALOG_PATH = join(HERE, "auto-merge.catalog.json");
 
 /**
  * @typedef {{ id: string, autoMerge: boolean, title?: string, titlePrefix?: string, headPrefix?: string }} FleetType

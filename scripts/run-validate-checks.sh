@@ -18,8 +18,12 @@ test -x bump-compat-date/bump-worker-compat-date.sh
 test -x bump-cloudflare-dependencies/bump-cloudflare-npm-deps.sh
 test -f release/resolve-release-branch.sh
 bash -n release/resolve-release-branch.sh
+bash -n release/lists-lib.sh
 bash release/test-resolve-release-branch.sh
-test -f bump-cloudflare-dependencies/cloudflare-npm-deps.allowlist
+bash release/test-lists-lib.sh
+test -f bump-cloudflare-dependencies/packages.allowlist
+test -f repos.exclude
+test -f release/lists-lib.sh
 test -f bump-cloudflare-dependencies/.bump-cloudflare-npm-deps-lib.mjs
 test -f config-drift-check/check-config-drift-remote.sh
 test -f config-drift-check/config-sync-lib.sh
@@ -38,8 +42,7 @@ bash config-drift-check/test-config-sync-gates.sh
 bash -n secret-scan/scan-secrets.sh
 maybe_py_compile secret-scan/scan-secrets.py
 maybe_py_compile pr-branch-cleanup/clean-stale-pr-branches.py
-test -f pr-branch-cleanup/pr-branch-cleanup.allowlist
-test -f pr-branch-cleanup/exclude-pr-branch-cleanup.txt
+test -f pr-branch-cleanup/branches.allowlist
 test -f .github/workflows/bump-compat-date.yml
 test -f .github/workflows/bump-cloudflare-deps.yml
 test -f .github/workflows/config-drift.yml
@@ -49,7 +52,7 @@ test -f .github/workflows/vuln-scan.yml
 test -f .github/workflows/fleet-merge-ready.yml
 test -f .github/workflows/enable-allow-auto-merge.yml
 test -f .github/workflows/tag-release.yml
-test -f fleet/auto-merge-catalog.json
+test -f fleet/auto-merge.catalog.json
 test -f fleet/catalog.mjs
 test -x fleet/enable-fleet-automerge.sh
 test -x fleet/enable-allow-auto-merge.sh

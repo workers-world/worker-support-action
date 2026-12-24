@@ -375,6 +375,9 @@ if (cmd === "self-test") {
 
   const allow = parseAllowlist(process.argv[3]);
   assert("allowlist parses vitest peer", allow.some((e) => e.name === "vitest" && e.peerFrom === "@cloudflare/vitest-pool-workers"));
+  assert("allowlist has pool-workers itself", allow.some((e) => e.name === "@cloudflare/vitest-pool-workers"));
+  assert("allowlist has agents", allow.some((e) => e.name === "agents"));
+  assert("allowlist has sandbox", allow.some((e) => e.name === "@cloudflare/sandbox"));
 
   const fixturesRoot = process.argv[4];
   if (fixturesRoot) {

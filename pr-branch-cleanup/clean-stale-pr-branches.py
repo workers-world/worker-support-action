@@ -16,8 +16,9 @@ META_FILE = ".pr-branch-cleanup-meta.json"
 REPORT_FILE = "pr-branch-cleanup-report.md"
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_ALLOWLIST = ROOT / "pr-branch-cleanup.allowlist"
-DEFAULT_EXCLUDE_REPOS = ROOT / "exclude-pr-branch-cleanup.txt"
+REPO_ROOT = ROOT.parent
+DEFAULT_ALLOWLIST = ROOT / "branches.allowlist"
+DEFAULT_EXCLUDE_REPOS = REPO_ROOT / "repos.exclude"
 
 
 def eprint(*args: object) -> None:

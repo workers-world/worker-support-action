@@ -1,0 +1,35 @@
+# packages.allowlist — 每周 bump-cloudflare-deps 要升的 npm 包。
+# 语法：<name> [allowMajor] [peer:<anchorPkg>:<peerKey>]
+# 默认 npm latest；跨 major 须写 allowMajor。peer: 则取 anchor 的 peer range 内最高版本。
+# 不登记：hono / typescript / react / biome（非 CF）；framework_sdk_* 走 ww wt bump-sdk。
+#
+# Version policy (WW-239):
+# - peer:@cloudflare/vitest-pool-workers — 选满足 pool-workers peer 的最高 vitest/vite，
+#   禁止 vitest@latest 跨出 peer（例如 pool 要 ^4.1 时不要抬到 5）。
+
+# --- Workers 运行时 / 工具链 ---
+wrangler allowMajor
+@cloudflare/workers-types
+@cloudflare/vitest-pool-workers
+@cloudflare/vite-plugin
+@cloudflare/vitest-plugin
+@cloudflare/sandbox
+@cloudflare/containers
+@cloudflare/ci
+@cloudflare/workers-oauth-provider
+
+# --- Agents / AI ---
+agents
+workers-ai-provider
+@cloudflare/ai-chat
+@cloudflare/think
+@cloudflare/codemode
+
+# --- Admin UI ---
+@cloudflare/kumo
+
+# --- 测试工具链（跟 pool-workers peer，勿盲升 latest）---
+@vitest/coverage-v8 peer:@cloudflare/vitest-pool-workers:vitest
+vitest peer:@cloudflare/vitest-pool-workers:vitest
+vite peer:@cloudflare/vitest-pool-workers:vitest
+@vitejs/plugin-react
