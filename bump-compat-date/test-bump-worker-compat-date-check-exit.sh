@@ -142,4 +142,18 @@ if grep -nE '\[\[ "\$stale_count" -eq 0 \]\]' "$SCRIPT"; then
   exit 1
 fi
 
+assert_contains 'FAIL: gh issue create failed (local stale)' \
+  "must not claim local issue created when gh fails"
+assert_contains 'FAIL: gh issue create failed (remote stale)' \
+  "must not claim remote issue created when gh fails"
+assert_contains 'issue_create_rc=2' \
+  "must use exit 2 for gh issue create failure (distinct from stale exit 0 / INCOMPLETE 1)"
+assert_contains 'return 2' \
+  "remote check must return 2 on issue-create failure"
+assert_contains 'return "$issue_create_rc"' \
+  "local check must propagate issue-create rc"
+
+gh_guard_blocks="$(grep -c 'if ! gh issue create' "$SCRIPT" || true)"
+assert_eq "$gh_guard_blocks" "2" "both stale-issue paths must use if ! gh issue create"
+
 echo "test-bump-worker-compat-date-check-exit: ok"
