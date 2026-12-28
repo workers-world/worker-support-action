@@ -15,7 +15,8 @@ WORKSPACE_ROOT="${WORKSPACE_ROOT:-$REPO_ROOT}"
 source "$REPO_ROOT/release/resolve-release-branch.sh"
 TEMPLATES_ROOT="${TEMPLATES_ROOT:-$REPO_ROOT/templates}"
 ISSUE_REPO="${ISSUE_REPO:-workers-world/worker-support-action}"
-TPL_WRANGLER="$TEMPLATES_ROOT/worker/wrangler.example.toml"
+TPL_WRANGLER="$TEMPLATES_ROOT/worker/cloudflare.config.example.ts"
+[[ -f "$TPL_WRANGLER" ]] || TPL_WRANGLER="$TEMPLATES_ROOT/worker/wrangler.example.toml"
 OVERRIDES_FILE="$TEMPLATES_ROOT/github/worker-ci-overrides.yaml"
 META_CLI="$TEMPLATES_ROOT/github/repo-meta/repo-meta-cli.mjs"
 [[ -f "$META_CLI" ]] || { echo "missing $META_CLI（先跑 ww wt deps --sync 生成快照）" >&2; exit 1; }
@@ -43,7 +44,7 @@ usage() {
 选项:
   --check              列出 compatibility_date 早于阈值的仓（默认 30 天前；有过期仍 exit 0；
                        gh issue create 失败 exit 2；残缺覆盖 exit 1）
-  --apply              改写 wrangler.toml / wrangler.jsonc（只抬升不降低）
+  --apply              改写 cloudflare.config.ts / wrangler.toml / wrangler.jsonc（只抬升不降低）
   --remote             遍历 workers-world org（clone + 开 PR）
   --date YYYY-MM-DD    目标日期（默认今天 UTC）
   --max-age-days N     --check 时过期阈值（默认 30）
@@ -168,7 +169,9 @@ worker_min_date() {
 
 find_wrangler_config() {
   local dir="${1%/}"
-  if [[ -f "$dir/wrangler.toml" ]]; then
+  if [[ -f "$dir/cloudflare.config.ts" ]]; then
+    echo "$dir/cloudflare.config.ts"
+  elif [[ -f "$dir/wrangler.toml" ]]; then
     echo "$dir/wrangler.toml"
   elif [[ -f "$dir/wrangler.jsonc" ]]; then
     echo "$dir/wrangler.jsonc"
@@ -181,6 +184,9 @@ read_compat_date() {
   line="$(grep -E '^[[:space:]]*compatibility_date[[:space:]]*=' "$file" 2>/dev/null | head -1 || true)"
   if [[ -z "$line" && "$file" == *.jsonc ]]; then
     line="$(grep -E '"compatibility_date"[[:space:]]*:' "$file" 2>/dev/null | head -1 || true)"
+  fi
+  if [[ -z "$line" && "$file" == *.ts ]]; then
+    line="$(grep -E 'compatibilityDate:[[:space:]]*"' "$file" 2>/dev/null | head -1 || true)"
   fi
   if [[ -z "$line" ]]; then
     return 1
@@ -217,6 +223,8 @@ bump_wrangler_file() {
   fi
   if [[ "$file" == *.toml ]]; then
     sed -i.bak -E "s/^([[:space:]]*compatibility_date[[:space:]]*=[[:space:]]*)\"[0-9]{4}-[0-9]{2}-[0-9]{2}\"/\1\"$new_date\"/" "$file"
+  elif [[ "$file" == *.ts ]]; then
+    sed -i.bak -E "s/(compatibilityDate:[[:space:]]*\")[0-9]{4}-[0-9]{2}-[0-9]{2}\"/\1$new_date\"/" "$file"
   else
     sed -i.bak -E "s/(\"compatibility_date\"[[:space:]]*:[[:space:]]*)\"[0-9]{4}-[0-9]{2}-[0-9]{2}\"/\1\"$new_date\"/" "$file"
   fi
@@ -447,9 +455,9 @@ run_check_local() {
     local tpl_current
     tpl_current="$(read_compat_date "$TPL_WRANGLER" || true)"
     if [[ -n "$tpl_current" && "$tpl_current" < "$threshold" ]]; then
-      echo "STALE templates/worker/wrangler.example.toml: $tpl_current < $threshold"
+      echo "STALE templates/worker/cloudflare.config.example.ts: $tpl_current < $threshold"
       stale_count=$((stale_count + 1))
-      stale_lines+=("- \`templates/worker/wrangler.example.toml\` ($tpl_current)")
+      stale_lines+=("- \`templates/worker/cloudflare.config.example.ts\` ($tpl_current)")
     fi
   fi
   echo "local check: $stale_count stale (threshold=$threshold, max_age=${MAX_AGE_DAYS}d)"
