@@ -25,7 +25,7 @@ OSV_SCANNER_EXTRA_ARGS="${OSV_SCANNER_EXTRA_ARGS:-}"
 # Gate N1 — vulnerable-deps fleet PRs (must match open_remote_pr).
 readonly VULN_DEPS_PR_TITLE='fix: bump vulnerable npm deps to patched versions'
 readonly VULN_DEPS_BRANCH_PREFIX='chore/fix-vulnerable-deps-'
-readonly SUPERSEDE_COMMENT=$'disposition: superseded\n\nGate N1: closing dirty, behind destin, or superseded by a newer `chore/fix-vulnerable-deps-*` head. The weekly vuln scan will open a clean PR when the lock/smoke gates pass.\n\nAutomation: workers-world/worker-support-action'
+readonly SUPERSEDE_COMMENT=$'disposition: superseded\n\nGate N1: closing dirty, behind dev, or superseded by a newer `chore/fix-vulnerable-deps-*` head. The weekly vuln scan will open a clean PR when the lock/smoke gates pass.\n\nAutomation: workers-world/worker-support-action'
 
 MODE="check"
 REMOTE=0

@@ -2,7 +2,7 @@
 # 批量将 workers-world org 各仓 package.json 中的 Cloudflare 相关 npm 依赖升至兼容版本并开 PR。
 # WW-239: peer / lock / ci 兼容闸 — 不可解析或已知 peer 冲突时不建 PR。
 # Gate N1: 开 PR 成功后按 fleet catalog 打标签并启用 squash auto-merge。
-# 定时任务关闭 DIRTY / behind destin / 被较新 bump head 取代的 npm-deps PR（comment: disposition: superseded）。
+# 定时任务关闭 DIRTY / behind dev / 被较新 bump head 取代的 npm-deps PR（comment: disposition: superseded）。
 # 用法：
 #   ./bump-cloudflare-npm-deps.sh --check [--remote]
 #   ./bump-cloudflare-npm-deps.sh --apply [--dry-run]
@@ -26,7 +26,7 @@ LIB_MJS="$SCRIPT_DIR/.bump-cloudflare-npm-deps-lib.mjs"
 # Gate N1 — Cloudflare npm-deps fleet PRs (must match open_remote_pr).
 readonly NPM_DEPS_PR_TITLE='chore: bump Cloudflare npm deps (peer-aware)'
 readonly NPM_DEPS_BRANCH_PREFIX='chore/bump-cloudflare-npm-deps-'
-readonly SUPERSEDE_COMMENT=$'disposition: superseded\n\nGate N1: closing dirty, behind destin, or superseded by a newer `chore/bump-cloudflare-npm-deps-*` head. The weekly bump (or a fresh apply) will open a clean PR when WW-239 peer/lock/smoke gates pass.\n\nAutomation: workers-world/worker-support-action'
+readonly SUPERSEDE_COMMENT=$'disposition: superseded\n\nGate N1: closing dirty, behind dev, or superseded by a newer `chore/bump-cloudflare-npm-deps-*` head. The weekly bump (or a fresh apply) will open a clean PR when WW-239 peer/lock/smoke gates pass.\n\nAutomation: workers-world/worker-support-action'
 
 MODE="check"
 REMOTE=0
