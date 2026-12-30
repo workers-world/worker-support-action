@@ -78,7 +78,7 @@ ensure_label() {
   gh label create "$name" --repo "$REPO" --color "$color" --description "$desc" >/dev/null 2>&1 || true
 }
 
-ensure_label "$READY_LABEL" "0E8A16" "Fleet bot PR ready for destin auto-merge when checks pass"
+ensure_label "$READY_LABEL" "0E8A16" "Fleet bot PR ready for dev auto-merge when checks pass"
 ensure_label "$TYPE_LABEL" "1D76DB" "Fleet bot PR type ${TYPE_ID}"
 
 if ! gh pr edit "$pr_num" --repo "$REPO" --add-label "$TYPE_LABEL" >/dev/null 2>&1; then

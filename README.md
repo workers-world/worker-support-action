@@ -89,7 +89,7 @@ Canonical 模板仍来自 [`workers-world/cloudflare_work`](https://github.com/w
 
 **Gate N1（npm-deps fleet）**
 
-- 开 PR 成功后：走 [fleet/enable-fleet-automerge.sh](fleet/enable-fleet-automerge.sh)（catalog `npm-deps`）；destin 上 checks 全绿后无人值守合并。
+- 开 PR 成功后：走 [fleet/enable-fleet-automerge.sh](fleet/enable-fleet-automerge.sh)（catalog `npm-deps`）；开发轨上 checks 全绿后无人值守合并。
 - 每周 bump 同轮关闭 DIRTY / behind / 较旧 `chore/bump-cloudflare-npm-deps-*` head（`disposition: superseded`）。WW-239 peer/lock/smoke 闸仍在开 PR 前执行，未改动。
 
 **bump-cloudflare-npm-deps 兼容闸（WW-239）**
