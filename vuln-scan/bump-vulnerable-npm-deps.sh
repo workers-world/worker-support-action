@@ -13,6 +13,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=vuln-scan-remote-lib.sh
+source "$SCRIPT_DIR/vuln-scan-remote-lib.sh"
 # shellcheck source=../release/resolve-release-branch.sh
 source "$REPO_ROOT/release/resolve-release-branch.sh"
 # shellcheck source=../release/lists-lib.sh
@@ -709,7 +711,7 @@ run_remote_apply() {
       return 0
     }
     out="$(open_remote_pr "$name" "$dir")" || rc=$?
-    pr_line="$(printf '%s\n' "$out" | grep -E '^PR_URL:' | tail -1)"
+    pr_line="$(extract_pr_url_line_from_capture "$out")"
     if [[ "$rc" -eq 0 && "$pr_line" == PR_URL:http* ]]; then
       pr_urls+=("${pr_line#PR_URL:}")
       pr_count=$((pr_count + 1))
