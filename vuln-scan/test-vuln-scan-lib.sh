@@ -166,6 +166,91 @@ OVR_APPLIED2="$(node "$LIB" apply-fixes "$OVR_TMP" "$OVR_TMP/osv-results.json")"
 [[ "$(grep -c . <<< "$OVR_APPLIED2" || true)" -eq 0 ]] || fail "已达标 override 应幂等，got: $OVR_APPLIED2"
 rm -rf "$OVR_TMP"
 
+# --- unpublished OSV fixed version -> lowest published (vite 8.2.5 -> 8.2.6) --
+VITE_TMP="$(mktemp -d)"
+cat >"$VITE_TMP/package.json" <<'EOF'
+{
+  "name": "vite-unpublished-fix-fixture",
+  "overrides": {
+    "vite": "8.2.4"
+  }
+}
+EOF
+cat >"$VITE_TMP/osv-results.json" <<'EOF'
+{
+  "results": [
+    {
+      "packages": [
+        {
+          "package": { "name": "vite", "version": "8.2.4", "ecosystem": "npm" },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-p4f5-76q4-ffq7",
+              "affected": [
+                {
+                  "package": { "name": "vite", "ecosystem": "npm" },
+                  "ranges": [
+                    {
+                      "type": "SEMVER",
+                      "events": [{ "introduced": "8.2.0" }, { "fixed": "8.2.5" }]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+export VULN_SCAN_MOCK_VERSIONS='vite=8.2.0,8.2.4,8.2.6'
+VITE_OUT="$(node "$LIB" summarize "$VITE_TMP" "$VITE_TMP/osv-results.json")"
+grep -qx 'vite|overrides|8.2.4|8.2.6|GHSA-p4f5-76q4-ffq7' <<< "$VITE_OUT" \
+  || fail "unpublished OSV fix 8.2.5 应解析为已发布 8.2.6，got: $VITE_OUT"
+VITE_APPLIED="$(node "$LIB" apply-fixes "$VITE_TMP" "$VITE_TMP/osv-results.json")"
+grep -qx 'vite|overrides|8.2.4|8.2.6|GHSA-p4f5-76q4-ffq7' <<< "$VITE_APPLIED" \
+  || fail "apply 应 pin vite 8.2.6，got: $VITE_APPLIED"
+node -e '
+const fs = require("fs");
+const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const assert = require("assert");
+assert.strictEqual(pkg.overrides.vite, "8.2.6");
+' "$VITE_TMP/package.json" || fail "overrides.vite 未写到 8.2.6"
+unset VULN_SCAN_MOCK_VERSIONS
+rm -rf "$VITE_TMP"
+
+(
+  cd "$SCRIPT_DIR"
+  node --input-type=module <<'NODE'
+import { pickLowestPublishedAtLeast, resolvePublishedMinFix } from './.vuln-scan-lib.mjs';
+const published = ['8.2.0', '8.2.4', '8.2.6'];
+if (pickLowestPublishedAtLeast(published, '8.2.5') !== '8.2.6') {
+  console.error('pickLowestPublishedAtLeast 应返回 8.2.6');
+  process.exit(1);
+}
+const osv = {
+  results: [{
+    packages: [{
+      package: { name: 'vite', version: '8.2.4' },
+      vulnerabilities: [{
+        id: 'GHSA-p4f5-76q4-ffq7',
+        affected: [{
+          package: { name: 'vite', ecosystem: 'npm' },
+          ranges: [{ type: 'SEMVER', events: [{ introduced: '8.2.0' }, { fixed: '8.2.5' }] }],
+        }],
+      }],
+    }],
+  }],
+};
+if (resolvePublishedMinFix('vite', '8.2.5', published, osv) !== '8.2.6') {
+  console.error('resolvePublishedMinFix 应返回 8.2.6');
+  process.exit(1);
+}
+NODE
+) || fail "pickLowestPublishedAtLeast / resolvePublishedMinFix 单测失败"
+
 # --- smoke script exact key / npmrc helpers (source functions only) ----------
 # bump 脚本末尾会跑 main；这里只抽出探测语义做对照。
 node -e '

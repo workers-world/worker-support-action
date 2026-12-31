@@ -53,4 +53,58 @@ line="$(extract_pr_url_line_from_capture "$mixed")"
 [[ "$(classify_remote_apply_capture 0 "$mixed")" == pr ]] \
   || fail "rc=0 with PR_URL line should classify as pr"
 
+readonly VULN_DEPS_PR_TITLE='fix: bump vulnerable npm deps to patched versions'
+
+plan="$(classify_vuln_branch_pr_plan 'chore/fix-vulnerable-deps-2099' "$VULN_DEPS_PR_TITLE" '[]')"
+[[ "$plan" == create ]] || fail "no open PR should plan create, got: $plan"
+
+reuse_json='[{"number":1,"title":"fix: bump vulnerable npm deps to patched versions","headRefName":"chore/fix-vulnerable-deps-2099","url":"https://github.com/workers-world/foo/pull/42"}]'
+plan="$(classify_vuln_branch_pr_plan 'chore/fix-vulnerable-deps-2099' "$VULN_DEPS_PR_TITLE" "$reuse_json")"
+[[ "$plan" == "reuse:https://github.com/workers-world/foo/pull/42" ]] \
+  || fail "open vuln PR should plan reuse, got: $plan"
+
+bad_json='[{"number":2,"title":"feat: something else","headRefName":"chore/fix-vulnerable-deps-2099","url":"https://github.com/workers-world/foo/pull/77"}]'
+plan="$(classify_vuln_branch_pr_plan 'chore/fix-vulnerable-deps-2099' "$VULN_DEPS_PR_TITLE" "$bad_json")"
+[[ "$plan" == fail:unrelated_open_pr ]] \
+  || fail "unrelated open PR on bump head should plan fail, got: $plan"
+
+closed_day_json='[]'
+plan="$(classify_vuln_branch_pr_plan 'chore/fix-vulnerable-deps-2026-12-31' "$VULN_DEPS_PR_TITLE" "$closed_day_json")"
+[[ "$plan" == create ]] \
+  || fail "merged/closed PR (not open) should still plan create for new push, got: $plan"
+
+# --- push: same-day branch replaced after non-fast-forward -------------------
+GIT_TMP="$(mktemp -d)"
+bare="$GIT_TMP/upstream.git"
+clone1="$GIT_TMP/clone1"
+clone2="$GIT_TMP/clone2"
+git init --bare "$bare" -q
+git -C "$bare" symbolic-ref HEAD refs/heads/dev_00_01_00 || true
+git clone "$bare" "$clone1" -q
+git -C "$clone1" checkout -b dev_00_01_00 2>/dev/null || git -C "$clone1" switch -c dev_00_01_00
+echo base >"$clone1/README.md"
+git -C "$clone1" add README.md
+git -C "$clone1" -c user.email=a@test -c user.name=a commit -m base -q
+bump_branch='chore/fix-vulnerable-deps-2026-12-31'
+git -C "$clone1" checkout -b "$bump_branch" -q
+echo vuln1 >"$clone1/README.md"
+git -C "$clone1" add README.md
+git -C "$clone1" -c user.email=a@test -c user.name=a commit -m vuln1 -q
+git -C "$clone1" push -u origin "$bump_branch" -q
+git -C "$clone1" push -u origin dev_00_01_00 -q
+
+git clone "$bare" "$clone2" -q
+git -C "$clone2" fetch origin dev_00_01_00 -q
+git -C "$clone2" checkout -B "$bump_branch" "origin/dev_00_01_00" -q
+echo vuln2 >"$clone2/README.md"
+git -C "$clone2" add README.md
+git -C "$clone2" -c user.email=b@test -c user.name=b commit -m vuln2 -q
+if git -C "$clone2" push -u origin "$bump_branch" 2>/dev/null; then
+  fail "fresh divergent bump branch should not fast-forward push"
+fi
+push_vuln_fix_branch "$clone2" "$bump_branch" || fail "force-with-lease should update existing same-day branch"
+tip="$(git -C "$bare" show "refs/heads/$bump_branch" --format=%s -s)"
+[[ "$tip" == vuln2 ]] || fail "remote bump branch tip should be vuln2 after force-with-lease, got: $tip"
+rm -rf "$GIT_TMP"
+
 echo "test-vuln-scan-remote-lib: ok"
