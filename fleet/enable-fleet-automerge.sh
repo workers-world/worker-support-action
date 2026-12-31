@@ -78,6 +78,7 @@ ensure_label() {
   gh label create "$name" --repo "$REPO" --color "$color" --description "$desc" >/dev/null 2>&1 || true
 }
 
+# Idempotency only — not a substitute for diagnosing why gh pr edit failed historically.
 pr_has_label() {
   local label="$1"
   gh pr view "$pr_num" --repo "$REPO" --json labels -q '.labels[].name' 2>/dev/null \
