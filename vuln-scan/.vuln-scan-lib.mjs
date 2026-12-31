@@ -172,6 +172,46 @@ function formatLine(f) {
 // --- apply ------------------------------------------------------------------
 // Direct dep -> pin exact minFix in its own section.
 // Transitive -> npm `overrides` pin exact minFix (existing keys untouched).
+const VITEST_FAMILY = ['@vitest/coverage-v8', '@vitest/ui', '@vitest/browser', '@vitest/mocker'];
+
+function exactPinnedVersion(spec) {
+  const parsed = parseVersion(spec);
+  if (!parsed) return null;
+  return String(spec).trim().replace(/^=/, '').replace(/^v/i, '');
+}
+
+function findPkgSection(pkg, name) {
+  for (const section of SECTIONS) {
+    if (pkg?.[section] && Object.prototype.hasOwnProperty.call(pkg[section], name)) {
+      return section;
+    }
+  }
+  return null;
+}
+
+// @vitest/coverage-v8 peers an exact vitest version. Pinning only vitest leaves
+// the family on the old peer and npm 10 then crashes with edgesOut.
+function alignVitestFamily(pkg, applied) {
+  const vitestSection = findPkgSection(pkg, 'vitest');
+  if (!vitestSection) return;
+  const vitestVer = exactPinnedVersion(pkg[vitestSection].vitest);
+  if (!vitestVer) return;
+  for (const name of VITEST_FAMILY) {
+    const section = findPkgSection(pkg, name);
+    if (!section) continue;
+    const current = pkg[section][name];
+    if (current === vitestVer) continue;
+    pkg[section][name] = vitestVer;
+    applied.push({
+      name,
+      section,
+      installed: current,
+      minFix: vitestVer,
+      ids: 'vitest-family-align',
+    });
+  }
+}
+
 export function applyFixes(repoDir, osvJsonPath) {
   const pkgPath = pkgJsonPath(repoDir);
   const pkg = readRepoPackageJson(repoDir);
@@ -193,6 +233,8 @@ export function applyFixes(repoDir, osvJsonPath) {
       applied.push(f);
     }
   }
+
+  alignVitestFamily(pkg, applied);
 
   if (applied.length > 0) {
     fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);

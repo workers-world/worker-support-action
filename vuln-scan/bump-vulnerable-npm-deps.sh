@@ -134,6 +134,62 @@ ensure_npm_registry_auth() {
   fi
 }
 
+# Missing .npmrc makes npm resolve @workers-world/* on registry.npmjs.org (E404).
+ensure_packages_npmrc() {
+  local repo_dir="$1"
+  local npmrc="$repo_dir/.npmrc"
+  local registry_line='@workers-world:registry=https://npm.pkg.github.com'
+  local auth_line='//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}'
+  ensure_npm_registry_auth
+  if [[ -f "$npmrc" ]] && grep -qF "$registry_line" "$npmrc"; then
+    if ! grep -qF "$auth_line" "$npmrc"; then
+      printf '%s\n' "$auth_line" >>"$npmrc"
+    fi
+    return 0
+  fi
+  {
+    if [[ -f "$npmrc" ]]; then
+      cat "$npmrc"
+      [[ -n "$(tail -c 1 "$npmrc" 2>/dev/null || true)" ]] && printf '\n'
+    fi
+    printf '%s\n' "$registry_line" "$auth_line"
+  } >"${npmrc}.tmp"
+  mv "${npmrc}.tmp" "$npmrc"
+}
+
+pkg_has_script() {
+  local pkg_json="$1"
+  local script="$2"
+  node -e '
+    const p = require(process.argv[1]);
+    process.exit(p.scripts && Object.prototype.hasOwnProperty.call(p.scripts, process.argv[2]) ? 0 : 1);
+  ' "$pkg_json" "$script"
+}
+
+lock_indent_width() {
+  local lock_file="$1"
+  [[ -f "$lock_file" ]] || { echo ""; return 0; }
+  node -e '
+    const fs = require("fs");
+    const line = fs.readFileSync(process.argv[1], "utf8").split(/\r?\n/).find((l) => l.startsWith(" "));
+    process.stdout.write(line ? String(line.match(/^ */)[0].length) : "");
+  ' "$lock_file"
+}
+
+rewrite_lock_indent() {
+  local lock_file="$1"
+  local indent="$2"
+  [[ -f "$lock_file" && -n "$indent" ]] || return 0
+  node -e '
+    const fs = require("fs");
+    const lockPath = process.argv[1];
+    const indent = Number(process.argv[2]);
+    const text = fs.readFileSync(lockPath, "utf8");
+    const formatted = `${JSON.stringify(JSON.parse(text), null, indent)}\n`;
+    if (formatted !== text) fs.writeFileSync(lockPath, formatted);
+  ' "$lock_file" "$indent"
+}
+
 repo_is_archived() {
   local name="$1"
   [[ "$(gh repo view "workers-world/$name" --json isArchived -q .isArchived 2>/dev/null || echo false)" == "true" ]]
@@ -234,10 +290,12 @@ run_install_logged() {
 update_lockfile() {
   local repo_dir="$1"
   local log_file="${2:-}"
-  ensure_npm_registry_auth
+  local prev_indent=""
+  ensure_packages_npmrc "$repo_dir"
   if [[ -n "$log_file" ]]; then
     : >"$log_file"
   fi
+  prev_indent="$(lock_indent_width "$repo_dir/package-lock.json")"
   case "$(detect_package_manager "$repo_dir")" in
     pnpm)
       (cd "$repo_dir" && corepack enable pnpm 2>/dev/null || true)
@@ -251,6 +309,9 @@ update_lockfile() {
       if ! run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && npm install --package-lock-only --no-audit --no-fund"; then
         run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && npm install --no-audit --no-fund"
       fi
+      if [[ "$prev_indent" == "4" ]]; then
+        rewrite_lock_indent "$repo_dir/package-lock.json" 4
+      fi
       ;;
     none)
       return 0
@@ -261,10 +322,11 @@ update_lockfile() {
 run_pre_pr_smoke() {
   local repo_dir="$1"
   local log_file="${2:-}"
-  local pm pkg_json scripts script
+  local pm pkg_json script
   pm="$(detect_package_manager "$repo_dir")"
   pkg_json="$repo_dir/package.json"
   [[ -f "$pkg_json" ]] || return 1
+  ensure_packages_npmrc "$repo_dir"
 
   smoke_step() {
     local label="$1"
@@ -299,9 +361,8 @@ run_pre_pr_smoke() {
       ;;
   esac
 
-  scripts="$(node -e "const p=require(process.argv[1]); console.log(Object.keys(p.scripts||{}).join(' '))" "$pkg_json")"
   for script in check test lint; do
-    if grep -qw "$script" <<< "$scripts"; then
+    if pkg_has_script "$pkg_json" "$script"; then
       smoke_step "npm run $script" bash -c "cd $(printf '%q' "$repo_dir") && npm run $script" || return 1
     fi
   done

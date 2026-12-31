@@ -54,4 +54,73 @@ assert.ok(!Object.hasOwn(pkg.overrides || {}, "no-fix-yet"), "unfixable not pinn
 APPLIED2="$(node "$LIB" apply-fixes "$TMP" "$TMP/osv-results.json")"
 [[ "$(grep -c . <<< "$APPLIED2" || true)" -eq 0 ]] || fail "重复 apply 应为幂等（0 项新增），got: $APPLIED2"
 
+# --- vitest family align -----------------------------------------------------
+VITEST_TMP="$(mktemp -d)"
+cat >"$VITEST_TMP/package.json" <<'EOF'
+{
+  "name": "vitest-family-fixture",
+  "devDependencies": {
+    "vitest": "^3.2.4",
+    "@vitest/coverage-v8": "^3.2.4",
+    "@vitest/ui": "^3.2.4"
+  }
+}
+EOF
+cat >"$VITEST_TMP/osv-results.json" <<'EOF'
+{
+  "results": [
+    {
+      "packages": [
+        {
+          "package": { "name": "vitest", "version": "3.2.7", "ecosystem": "npm" },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-82fw-gwwq-j7x9",
+              "affected": [
+                {
+                  "package": { "name": "vitest", "ecosystem": "npm" },
+                  "ranges": [
+                    {
+                      "type": "SEMVER",
+                      "events": [{ "introduced": "2.1.0" }, { "fixed": "4.1.11" }]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+VITEST_APPLIED="$(node "$LIB" apply-fixes "$VITEST_TMP" "$VITEST_TMP/osv-results.json")"
+grep -q 'vitest|devDependencies|3.2.7|4.1.11|' <<< "$VITEST_APPLIED" \
+  || fail "vitest 应 pin 到 4.1.11，got: $VITEST_APPLIED"
+grep -q '@vitest/coverage-v8|devDependencies|.*|4.1.11|vitest-family-align' <<< "$VITEST_APPLIED" \
+  || fail "coverage-v8 应随 vitest 对齐到 4.1.11，got: $VITEST_APPLIED"
+grep -q '@vitest/ui|devDependencies|.*|4.1.11|vitest-family-align' <<< "$VITEST_APPLIED" \
+  || fail "@vitest/ui 应随 vitest 对齐到 4.1.11，got: $VITEST_APPLIED"
+node -e '
+const fs = require("fs");
+const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const assert = require("assert");
+assert.strictEqual(pkg.devDependencies.vitest, "4.1.11");
+assert.strictEqual(pkg.devDependencies["@vitest/coverage-v8"], "4.1.11");
+assert.strictEqual(pkg.devDependencies["@vitest/ui"], "4.1.11");
+' "$VITEST_TMP/package.json" || fail "vitest family 未写成同一精确版本"
+VITEST_APPLIED2="$(node "$LIB" apply-fixes "$VITEST_TMP" "$VITEST_TMP/osv-results.json")"
+[[ "$(grep -c . <<< "$VITEST_APPLIED2" || true)" -eq 0 ]] || fail "vitest family 对齐应幂等，got: $VITEST_APPLIED2"
+rm -rf "$VITEST_TMP"
+
+# --- smoke script exact key / npmrc helpers (source functions only) ----------
+# bump 脚本末尾会跑 main；这里只抽出探测语义做对照。
+node -e '
+const pkg = { scripts: { "test:share": "node scripts/test-share.mjs", check: "x", lint: "y" } };
+const has = (name) => pkg.scripts && Object.prototype.hasOwnProperty.call(pkg.scripts, name);
+if (has("test")) { console.error("test:share 不得被当成 test"); process.exit(1); }
+if (!has("check") || !has("lint")) { console.error("精确 key 应命中 check/lint"); process.exit(1); }
+' || fail "smoke 脚本名必须按 package.json scripts 精确 key 匹配"
+
 echo "vuln-scan lib tests passed"
