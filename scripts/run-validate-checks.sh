@@ -69,6 +69,7 @@ test -f vuln-scan/.vuln-scan-lib.mjs
 test -f vuln-scan/fixtures/vuln-shape/osv-results.json
 bash -n vuln-scan/bump-vulnerable-npm-deps.sh
 bash vuln-scan/test-vuln-scan-lib.sh
+bash vuln-scan/test-vuln-scan-remote-lib.sh
 test -f secret-scan/gitleaks.toml
 
 echo "run-validate-checks: ok"
