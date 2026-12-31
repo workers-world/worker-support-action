@@ -121,11 +121,76 @@ function namesMatch(a, b) {
   return String(a).toLowerCase() === String(b).toLowerCase();
 }
 
-// Returns [{ name, section, installed, minFix, ids }]
-export function summarizeFindings(repoDir, osvJsonPath) {
-  const pkg = readRepoPackageJson(repoDir);
-  if (!pkg) return { findings: [], unfixable: [] };
-  const osv = readOsv(osvJsonPath);
+// --- npm registry (skip unpublished OSV "fixed" versions) -------------------
+function versionsFromMockEnv(pkgName) {
+  const raw = process.env.VULN_SCAN_MOCK_VERSIONS;
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const [name, vers] = part.split('=');
+    if (!name || !vers) continue;
+    if (namesMatch(name.trim(), pkgName)) {
+      return vers
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+  }
+  return null;
+}
+
+async function fetchNpmPublishedVersions(pkgName) {
+  const url = `https://registry.npmjs.org/${encodeURIComponent(pkgName)}`;
+  const res = await fetch(url, {
+    headers: { accept: 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8' },
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  return Object.keys(data.versions ?? {});
+}
+
+async function getPublishedVersions(pkgName) {
+  const mocked = versionsFromMockEnv(pkgName);
+  if (mocked) return mocked;
+  return fetchNpmPublishedVersions(pkgName);
+}
+
+export function pickLowestPublishedAtLeast(publishedVersions, minFix) {
+  const eligible = publishedVersions
+    .filter((v) => parseVersion(v) && compareSemver(v, minFix) >= 0)
+    .sort(compareSemver);
+  return eligible[0] ?? null;
+}
+
+function packageStillNeedsFixAtVersion(osv, pkgName, version) {
+  for (const result of osv?.results ?? []) {
+    for (const group of result?.packages ?? []) {
+      const name = group?.package?.name ?? '';
+      if (!namesMatch(name, pkgName)) continue;
+      for (const vuln of group?.vulnerabilities ?? []) {
+        if (minFixCandidates(vuln, pkgName, version).length > 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Lowest published semver >= osvMinFix that OSV still treats as fixed at that version.
+export function resolvePublishedMinFix(pkgName, osvMinFix, publishedVersions, osv) {
+  let candidate = pickLowestPublishedAtLeast(publishedVersions, osvMinFix);
+  if (!candidate) return osvMinFix;
+  while (candidate && packageStillNeedsFixAtVersion(osv, pkgName, candidate)) {
+    const higher = pickLowestPublishedAtLeast(
+      publishedVersions.filter((v) => compareSemver(v, candidate) > 0),
+      osvMinFix,
+    );
+    if (!higher || compareSemver(higher, candidate) <= 0) break;
+    candidate = higher;
+  }
+  return candidate ?? osvMinFix;
+}
+
+function collectRawFindings(pkg, osv) {
   const findings = [];
   const unfixable = [];
   const seen = new Set();
@@ -156,6 +221,32 @@ export function summarizeFindings(repoDir, osvJsonPath) {
   return { findings, unfixable };
 }
 
+// Returns [{ name, section, installed, minFix, ids }]
+export async function summarizeFindings(repoDir, osvJsonPath) {
+  const pkg = readRepoPackageJson(repoDir);
+  if (!pkg) return { findings: [], unfixable: [] };
+  const osv = readOsv(osvJsonPath);
+  const { findings, unfixable } = collectRawFindings(pkg, osv);
+  const versionCache = new Map();
+
+  for (const f of findings) {
+    let published = versionCache.get(f.name);
+    if (published === undefined) {
+      try {
+        published = await getPublishedVersions(f.name);
+      } catch (err) {
+        process.stderr.write(`warn: npm versions ${f.name}: ${err?.message ?? err}\n`);
+        published = null;
+      }
+      versionCache.set(f.name, published);
+    }
+    if (published?.length) {
+      f.minFix = resolvePublishedMinFix(f.name, f.minFix, published, osv);
+    }
+  }
+  return { findings, unfixable };
+}
+
 function findSection(pkg, name) {
   for (const section of SECTIONS) {
     if (pkg?.[section] && Object.prototype.hasOwnProperty.call(pkg[section], name)) {
@@ -171,12 +262,52 @@ function formatLine(f) {
 
 // --- apply ------------------------------------------------------------------
 // Direct dep -> pin exact minFix in its own section.
-// Transitive -> npm `overrides` pin exact minFix (existing keys untouched).
-export function applyFixes(repoDir, osvJsonPath) {
+// Transitive -> npm `overrides` pin exact minFix (raise stale override below minFix).
+const VITEST_FAMILY = ['@vitest/coverage-v8', '@vitest/ui', '@vitest/browser', '@vitest/mocker'];
+
+function exactPinnedVersion(spec) {
+  const parsed = parseVersion(spec);
+  if (!parsed) return null;
+  return String(spec).trim().replace(/^=/, '').replace(/^v/i, '');
+}
+
+function findPkgSection(pkg, name) {
+  for (const section of SECTIONS) {
+    if (pkg?.[section] && Object.prototype.hasOwnProperty.call(pkg[section], name)) {
+      return section;
+    }
+  }
+  return null;
+}
+
+// @vitest/coverage-v8 peers an exact vitest version. Pinning only vitest leaves
+// the family on the old peer and npm 10 then crashes with edgesOut.
+function alignVitestFamily(pkg, applied) {
+  const vitestSection = findPkgSection(pkg, 'vitest');
+  if (!vitestSection) return;
+  const vitestVer = exactPinnedVersion(pkg[vitestSection].vitest);
+  if (!vitestVer) return;
+  for (const name of VITEST_FAMILY) {
+    const section = findPkgSection(pkg, name);
+    if (!section) continue;
+    const current = pkg[section][name];
+    if (current === vitestVer) continue;
+    pkg[section][name] = vitestVer;
+    applied.push({
+      name,
+      section,
+      installed: current,
+      minFix: vitestVer,
+      ids: 'vitest-family-align',
+    });
+  }
+}
+
+export async function applyFixes(repoDir, osvJsonPath) {
   const pkgPath = pkgJsonPath(repoDir);
   const pkg = readRepoPackageJson(repoDir);
   if (!pkg) return [];
-  const { findings } = summarizeFindings(repoDir, osvJsonPath);
+  const { findings } = await summarizeFindings(repoDir, osvJsonPath);
   const applied = [];
 
   for (const f of findings) {
@@ -188,11 +319,19 @@ export function applyFixes(repoDir, osvJsonPath) {
       if (!pkg.overrides || typeof pkg.overrides !== 'object' || Array.isArray(pkg.overrides)) {
         pkg.overrides = {};
       }
-      if (Object.prototype.hasOwnProperty.call(pkg.overrides, f.name)) continue;
-      pkg.overrides[f.name] = f.minFix;
-      applied.push(f);
+      if (Object.prototype.hasOwnProperty.call(pkg.overrides, f.name)) {
+        const cur = pkg.overrides[f.name];
+        if (alreadyAtLeast(cur, f.minFix)) continue;
+        pkg.overrides[f.name] = f.minFix;
+        applied.push({ ...f, installed: cur, section: 'overrides' });
+      } else {
+        pkg.overrides[f.name] = f.minFix;
+        applied.push(f);
+      }
     }
   }
+
+  alignVitestFamily(pkg, applied);
 
   if (applied.length > 0) {
     fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
@@ -201,24 +340,24 @@ export function applyFixes(repoDir, osvJsonPath) {
   return applied;
 }
 
-function main() {
+async function main() {
   const [cmd, repoDir, osvJsonPath] = process.argv.slice(2);
   if (!repoDir || !osvJsonPath) {
     process.stderr.write('usage: .vuln-scan-lib.mjs <summarize|unfixable|apply-fixes> <repo_dir> <osv_json>\n');
     process.exit(1);
   }
   if (cmd === 'summarize') {
-    const { findings } = summarizeFindings(repoDir, osvJsonPath);
+    const { findings } = await summarizeFindings(repoDir, osvJsonPath);
     for (const f of findings) process.stdout.write(`${formatLine(f)}\n`);
     return;
   }
   if (cmd === 'unfixable') {
-    const { unfixable } = summarizeFindings(repoDir, osvJsonPath);
+    const { unfixable } = (await summarizeFindings(repoDir, osvJsonPath));
     for (const u of unfixable) process.stdout.write(`${u.name}|${u.installed}|${u.ids}\n`);
     return;
   }
   if (cmd === 'apply-fixes') {
-    applyFixes(repoDir, osvJsonPath);
+    await applyFixes(repoDir, osvJsonPath);
     return;
   }
   process.stderr.write(`unknown command: ${cmd}\n`);
@@ -226,5 +365,8 @@ function main() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main();
+  main().catch((err) => {
+    process.stderr.write(`${err?.stack ?? err}\n`);
+    process.exit(1);
+  });
 }

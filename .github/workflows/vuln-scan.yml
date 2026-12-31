@@ -38,6 +38,9 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Use npm 11 (avoid npm 10 arborist edgesOut crash)
+        run: npm install -g npm@11
+
       - name: Enable Corepack (pnpm/yarn lockfiles)
         run: corepack enable
 

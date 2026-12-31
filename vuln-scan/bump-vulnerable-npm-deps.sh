@@ -13,6 +13,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=vuln-scan-remote-lib.sh
+source "$SCRIPT_DIR/vuln-scan-remote-lib.sh"
 # shellcheck source=../release/resolve-release-branch.sh
 source "$REPO_ROOT/release/resolve-release-branch.sh"
 # shellcheck source=../release/lists-lib.sh
@@ -134,6 +136,62 @@ ensure_npm_registry_auth() {
   fi
 }
 
+# Missing .npmrc makes npm resolve @workers-world/* on registry.npmjs.org (E404).
+ensure_packages_npmrc() {
+  local repo_dir="$1"
+  local npmrc="$repo_dir/.npmrc"
+  local registry_line='@workers-world:registry=https://npm.pkg.github.com'
+  local auth_line='//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}'
+  ensure_npm_registry_auth
+  if [[ -f "$npmrc" ]] && grep -qF "$registry_line" "$npmrc"; then
+    if ! grep -qF "$auth_line" "$npmrc"; then
+      printf '%s\n' "$auth_line" >>"$npmrc"
+    fi
+    return 0
+  fi
+  {
+    if [[ -f "$npmrc" ]]; then
+      cat "$npmrc"
+      [[ -n "$(tail -c 1 "$npmrc" 2>/dev/null || true)" ]] && printf '\n'
+    fi
+    printf '%s\n' "$registry_line" "$auth_line"
+  } >"${npmrc}.tmp"
+  mv "${npmrc}.tmp" "$npmrc"
+}
+
+pkg_has_script() {
+  local pkg_json="$1"
+  local script="$2"
+  node -e '
+    const p = require(process.argv[1]);
+    process.exit(p.scripts && Object.prototype.hasOwnProperty.call(p.scripts, process.argv[2]) ? 0 : 1);
+  ' "$pkg_json" "$script"
+}
+
+lock_indent_width() {
+  local lock_file="$1"
+  [[ -f "$lock_file" ]] || { echo ""; return 0; }
+  node -e '
+    const fs = require("fs");
+    const line = fs.readFileSync(process.argv[1], "utf8").split(/\r?\n/).find((l) => l.startsWith(" "));
+    process.stdout.write(line ? String(line.match(/^ */)[0].length) : "");
+  ' "$lock_file"
+}
+
+rewrite_lock_indent() {
+  local lock_file="$1"
+  local indent="$2"
+  [[ -f "$lock_file" && -n "$indent" ]] || return 0
+  node -e '
+    const fs = require("fs");
+    const lockPath = process.argv[1];
+    const indent = Number(process.argv[2]);
+    const text = fs.readFileSync(lockPath, "utf8");
+    const formatted = `${JSON.stringify(JSON.parse(text), null, indent)}\n`;
+    if (formatted !== text) fs.writeFileSync(lockPath, formatted);
+  ' "$lock_file" "$indent"
+}
+
 repo_is_archived() {
   local name="$1"
   [[ "$(gh repo view "workers-world/$name" --json isArchived -q .isArchived 2>/dev/null || echo false)" == "true" ]]
@@ -231,25 +289,47 @@ run_install_logged() {
   fi
 }
 
+# stderr excerpt: npm errors plus tail (plain tail -30 hid npm ci EUSAGE above help text).
+print_fail_log_excerpt() {
+  local log_file="$1"
+  local tail_n="${2:-80}"
+  [[ -f "$log_file" ]] || return 0
+  if grep -qE '^npm error|^npm ERR!|EUSAGE|Cannot read properties of null' "$log_file" 2>/dev/null; then
+    echo "--- npm errors (from log) ---" >&2
+    grep -E '^npm error|^npm ERR!|EUSAGE|Cannot read properties of null|^[^ ]+ error ' "$log_file" \
+      | tail -30 >&2 || true
+  fi
+  echo "--- log tail (last ${tail_n} lines) ---" >&2
+  tail -"$tail_n" "$log_file" >&2 || true
+}
+
 update_lockfile() {
   local repo_dir="$1"
   local log_file="${2:-}"
-  ensure_npm_registry_auth
+  local prev_indent=""
+  ensure_packages_npmrc "$repo_dir"
   if [[ -n "$log_file" ]]; then
     : >"$log_file"
   fi
+  prev_indent="$(lock_indent_width "$repo_dir/package-lock.json")"
   case "$(detect_package_manager "$repo_dir")" in
     pnpm)
       (cd "$repo_dir" && corepack enable pnpm 2>/dev/null || true)
-      run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && pnpm install --no-frozen-lockfile"
+      run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && pnpm install --no-frozen-lockfile" || return 1
       ;;
     yarn)
       (cd "$repo_dir" && corepack enable yarn 2>/dev/null || true)
-      run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && { yarn install --mode update-lockfile 2>/dev/null || yarn install; }"
+      run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && { yarn install --mode update-lockfile 2>/dev/null || yarn install; }" \
+        || return 1
       ;;
     npm)
       if ! run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && npm install --package-lock-only --no-audit --no-fund"; then
-        run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && npm install --no-audit --no-fund"
+        if ! run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && npm install --no-audit --no-fund"; then
+          return 1
+        fi
+      fi
+      if [[ "$prev_indent" == "4" ]]; then
+        rewrite_lock_indent "$repo_dir/package-lock.json" 4
       fi
       ;;
     none)
@@ -261,10 +341,11 @@ update_lockfile() {
 run_pre_pr_smoke() {
   local repo_dir="$1"
   local log_file="${2:-}"
-  local pm pkg_json scripts script
+  local pm pkg_json script
   pm="$(detect_package_manager "$repo_dir")"
   pkg_json="$repo_dir/package.json"
   [[ -f "$pkg_json" ]] || return 1
+  ensure_packages_npmrc "$repo_dir"
 
   smoke_step() {
     local label="$1"
@@ -299,9 +380,8 @@ run_pre_pr_smoke() {
       ;;
   esac
 
-  scripts="$(node -e "const p=require(process.argv[1]); console.log(Object.keys(p.scripts||{}).join(' '))" "$pkg_json")"
   for script in check test lint; do
-    if grep -qw "$script" <<< "$scripts"; then
+    if pkg_has_script "$pkg_json" "$script"; then
       smoke_step "npm run $script" bash -c "cd $(printf '%q' "$repo_dir") && npm run $script" || return 1
     fi
   done
@@ -501,7 +581,7 @@ EOF
 open_remote_pr() {
   local name="$1"
   local repo_dir="$2"
-  local branch bump_branch pr_url n today
+  local branch bump_branch pr_url n today open_pr_json pr_plan
   local lock_result="skipped" smoke_result="skipped"
   local lock_log smoke_log osv_json
   lock_log="$(mktemp)"
@@ -550,7 +630,7 @@ open_remote_pr() {
   node "$VULN_LIB_MJS" apply-fixes "$repo_dir" "$osv_json" >&2
   if ! update_lockfile "$repo_dir" "$lock_log"; then
     echo "BLOCK $name: lockfile 刷新失败，不建 PR" >&2
-    tail -20 "$lock_log" >&2 || true
+    print_fail_log_excerpt "$lock_log" 60
     reset_repo_branch "$repo_dir" "$branch" "$bump_branch"
     rm -f "$lock_log" "$smoke_log" "$osv_json"
     echo "BLOCK_REASON $name|lockfile_failed" >&2
@@ -560,7 +640,7 @@ open_remote_pr() {
 
   if ! run_pre_pr_smoke "$repo_dir" "$smoke_log"; then
     echo "BLOCK $name: pre-PR smoke 失败，不建 PR" >&2
-    tail -30 "$smoke_log" >&2 || true
+    print_fail_log_excerpt "$smoke_log" 80
     reset_repo_branch "$repo_dir" "$branch" "$bump_branch"
     rm -f "$lock_log" "$smoke_log" "$osv_json"
     echo "BLOCK_REASON $name|smoke_failed" >&2
@@ -582,8 +662,16 @@ open_remote_pr() {
     rm -f "$lock_log" "$smoke_log" "$osv_json"
     return 2
   fi
-  if ! git -C "$repo_dir" push -u origin "$bump_branch" 2>&1; then
-    echo "FAIL $name: push 失败" >&2
+  open_pr_json="$(gh pr list --repo "workers-world/$name" --state open --head "$bump_branch" \
+    --json number,title,headRefName,url 2>/dev/null || echo '[]')"
+  pr_plan="$(classify_vuln_branch_pr_plan "$bump_branch" "$VULN_DEPS_PR_TITLE" "$open_pr_json")"
+  if [[ "$pr_plan" == fail:* ]]; then
+    echo "FAIL $name: bump 分支已有非漏洞修复的 open PR（${pr_plan#fail:}），不覆盖" >&2
+    rm -f "$lock_log" "$smoke_log" "$osv_json"
+    return 2
+  fi
+  if ! push_vuln_fix_branch "$repo_dir" "$bump_branch"; then
+    echo "FAIL $name: push 失败（见上方 git 输出）" >&2
     rm -f "$lock_log" "$smoke_log" "$osv_json"
     return 2
   fi
@@ -591,13 +679,19 @@ open_remote_pr() {
 
   gh label create "fleet:vuln" --repo "workers-world/$name" --color "1D76DB" \
     --description "Fleet bot PR type vuln" >/dev/null 2>&1 || true
-  pr_url="$(gh pr create \
-    --repo "workers-world/$name" \
-    --base "$branch" \
-    --head "$bump_branch" \
-    --title "$VULN_DEPS_PR_TITLE" \
-    --label "fleet:vuln" \
-    --body "$(pr_body "$repo_dir" "$osv_json" "$lock_result" "$smoke_result")")"
+  if [[ "$pr_plan" == reuse:* ]]; then
+    pr_url="${pr_plan#reuse:}"
+    gh pr edit "$pr_url" --repo "workers-world/$name" \
+      --body "$(pr_body "$repo_dir" "$osv_json" "$lock_result" "$smoke_result")" >/dev/null 2>&1 || true
+  else
+    pr_url="$(gh pr create \
+      --repo "workers-world/$name" \
+      --base "$branch" \
+      --head "$bump_branch" \
+      --title "$VULN_DEPS_PR_TITLE" \
+      --label "fleet:vuln" \
+      --body "$(pr_body "$repo_dir" "$osv_json" "$lock_result" "$smoke_result")")"
+  fi
   echo "PR $name: $pr_url" >&2
   gate_n1_enable_automerge "$name" "$pr_url"
   if [[ "$AUTO_MERGE" -eq 1 ]]; then
@@ -623,13 +717,14 @@ run_remote_apply() {
   process_one() {
     local name="$1"
     local dir="$workdir/$name"
-    local pr_line rc=0
+    local pr_line rc=0 out=""
     [[ ! -f "$dir/package.json" ]] && {
       echo "SKIP $name: 无 package.json" >&2
       skip_count=$((skip_count + 1))
       return 0
     }
-    pr_line="$(open_remote_pr "$name" "$dir")" || rc=$?
+    out="$(open_remote_pr "$name" "$dir")" || rc=$?
+    pr_line="$(extract_pr_url_line_from_capture "$out")"
     if [[ "$rc" -eq 0 && "$pr_line" == PR_URL:http* ]]; then
       pr_urls+=("${pr_line#PR_URL:}")
       pr_count=$((pr_count + 1))

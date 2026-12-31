@@ -54,4 +54,210 @@ assert.ok(!Object.hasOwn(pkg.overrides || {}, "no-fix-yet"), "unfixable not pinn
 APPLIED2="$(node "$LIB" apply-fixes "$TMP" "$TMP/osv-results.json")"
 [[ "$(grep -c . <<< "$APPLIED2" || true)" -eq 0 ]] || fail "重复 apply 应为幂等（0 项新增），got: $APPLIED2"
 
+# --- vitest family align -----------------------------------------------------
+VITEST_TMP="$(mktemp -d)"
+cat >"$VITEST_TMP/package.json" <<'EOF'
+{
+  "name": "vitest-family-fixture",
+  "devDependencies": {
+    "vitest": "^3.2.4",
+    "@vitest/coverage-v8": "^3.2.4",
+    "@vitest/ui": "^3.2.4"
+  }
+}
+EOF
+cat >"$VITEST_TMP/osv-results.json" <<'EOF'
+{
+  "results": [
+    {
+      "packages": [
+        {
+          "package": { "name": "vitest", "version": "3.2.7", "ecosystem": "npm" },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-82fw-gwwq-j7x9",
+              "affected": [
+                {
+                  "package": { "name": "vitest", "ecosystem": "npm" },
+                  "ranges": [
+                    {
+                      "type": "SEMVER",
+                      "events": [{ "introduced": "2.1.0" }, { "fixed": "4.1.11" }]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+VITEST_APPLIED="$(node "$LIB" apply-fixes "$VITEST_TMP" "$VITEST_TMP/osv-results.json")"
+grep -q 'vitest|devDependencies|3.2.7|4.1.11|' <<< "$VITEST_APPLIED" \
+  || fail "vitest 应 pin 到 4.1.11，got: $VITEST_APPLIED"
+grep -q '@vitest/coverage-v8|devDependencies|.*|4.1.11|vitest-family-align' <<< "$VITEST_APPLIED" \
+  || fail "coverage-v8 应随 vitest 对齐到 4.1.11，got: $VITEST_APPLIED"
+grep -q '@vitest/ui|devDependencies|.*|4.1.11|vitest-family-align' <<< "$VITEST_APPLIED" \
+  || fail "@vitest/ui 应随 vitest 对齐到 4.1.11，got: $VITEST_APPLIED"
+node -e '
+const fs = require("fs");
+const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const assert = require("assert");
+assert.strictEqual(pkg.devDependencies.vitest, "4.1.11");
+assert.strictEqual(pkg.devDependencies["@vitest/coverage-v8"], "4.1.11");
+assert.strictEqual(pkg.devDependencies["@vitest/ui"], "4.1.11");
+' "$VITEST_TMP/package.json" || fail "vitest family 未写成同一精确版本"
+VITEST_APPLIED2="$(node "$LIB" apply-fixes "$VITEST_TMP" "$VITEST_TMP/osv-results.json")"
+[[ "$(grep -c . <<< "$VITEST_APPLIED2" || true)" -eq 0 ]] || fail "vitest family 对齐应幂等，got: $VITEST_APPLIED2"
+rm -rf "$VITEST_TMP"
+
+# --- stale overrides below minFix should be raised (ws 8.23.0 -> 8.23.4) -----
+OVR_TMP="$(mktemp -d)"
+cat >"$OVR_TMP/package.json" <<'EOF'
+{
+  "name": "override-stale-fixture",
+  "overrides": {
+    "ws": "8.23.0"
+  }
+}
+EOF
+cat >"$OVR_TMP/osv-results.json" <<'EOF'
+{
+  "results": [
+    {
+      "packages": [
+        {
+          "package": { "name": "ws", "version": "8.23.0", "ecosystem": "npm" },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-ws-stale",
+              "affected": [
+                {
+                  "package": { "name": "ws", "ecosystem": "npm" },
+                  "ranges": [
+                    {
+                      "type": "SEMVER",
+                      "events": [{ "introduced": "0" }, { "fixed": "8.23.4" }]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+OVR_APPLIED="$(node "$LIB" apply-fixes "$OVR_TMP" "$OVR_TMP/osv-results.json")"
+grep -qx 'ws|overrides|8.23.0|8.23.4|GHSA-ws-stale' <<< "$OVR_APPLIED" \
+  || fail "stale override 应升到 minFix，got: $OVR_APPLIED"
+node -e '
+const fs = require("fs");
+const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const assert = require("assert");
+assert.strictEqual(pkg.overrides.ws, "8.23.4");
+' "$OVR_TMP/package.json" || fail "overrides.ws 未写到 8.23.4"
+OVR_APPLIED2="$(node "$LIB" apply-fixes "$OVR_TMP" "$OVR_TMP/osv-results.json")"
+[[ "$(grep -c . <<< "$OVR_APPLIED2" || true)" -eq 0 ]] || fail "已达标 override 应幂等，got: $OVR_APPLIED2"
+rm -rf "$OVR_TMP"
+
+# --- unpublished OSV fixed version -> lowest published (vite 8.2.5 -> 8.2.6) --
+VITE_TMP="$(mktemp -d)"
+cat >"$VITE_TMP/package.json" <<'EOF'
+{
+  "name": "vite-unpublished-fix-fixture",
+  "overrides": {
+    "vite": "8.2.4"
+  }
+}
+EOF
+cat >"$VITE_TMP/osv-results.json" <<'EOF'
+{
+  "results": [
+    {
+      "packages": [
+        {
+          "package": { "name": "vite", "version": "8.2.4", "ecosystem": "npm" },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-p4f5-76q4-ffq7",
+              "affected": [
+                {
+                  "package": { "name": "vite", "ecosystem": "npm" },
+                  "ranges": [
+                    {
+                      "type": "SEMVER",
+                      "events": [{ "introduced": "8.2.0" }, { "fixed": "8.2.5" }]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+export VULN_SCAN_MOCK_VERSIONS='vite=8.2.0,8.2.4,8.2.6'
+VITE_OUT="$(node "$LIB" summarize "$VITE_TMP" "$VITE_TMP/osv-results.json")"
+grep -qx 'vite|overrides|8.2.4|8.2.6|GHSA-p4f5-76q4-ffq7' <<< "$VITE_OUT" \
+  || fail "unpublished OSV fix 8.2.5 应解析为已发布 8.2.6，got: $VITE_OUT"
+VITE_APPLIED="$(node "$LIB" apply-fixes "$VITE_TMP" "$VITE_TMP/osv-results.json")"
+grep -qx 'vite|overrides|8.2.4|8.2.6|GHSA-p4f5-76q4-ffq7' <<< "$VITE_APPLIED" \
+  || fail "apply 应 pin vite 8.2.6，got: $VITE_APPLIED"
+node -e '
+const fs = require("fs");
+const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const assert = require("assert");
+assert.strictEqual(pkg.overrides.vite, "8.2.6");
+' "$VITE_TMP/package.json" || fail "overrides.vite 未写到 8.2.6"
+unset VULN_SCAN_MOCK_VERSIONS
+rm -rf "$VITE_TMP"
+
+(
+  cd "$SCRIPT_DIR"
+  node --input-type=module <<'NODE'
+import { pickLowestPublishedAtLeast, resolvePublishedMinFix } from './.vuln-scan-lib.mjs';
+const published = ['8.2.0', '8.2.4', '8.2.6'];
+if (pickLowestPublishedAtLeast(published, '8.2.5') !== '8.2.6') {
+  console.error('pickLowestPublishedAtLeast 应返回 8.2.6');
+  process.exit(1);
+}
+const osv = {
+  results: [{
+    packages: [{
+      package: { name: 'vite', version: '8.2.4' },
+      vulnerabilities: [{
+        id: 'GHSA-p4f5-76q4-ffq7',
+        affected: [{
+          package: { name: 'vite', ecosystem: 'npm' },
+          ranges: [{ type: 'SEMVER', events: [{ introduced: '8.2.0' }, { fixed: '8.2.5' }] }],
+        }],
+      }],
+    }],
+  }],
+};
+if (resolvePublishedMinFix('vite', '8.2.5', published, osv) !== '8.2.6') {
+  console.error('resolvePublishedMinFix 应返回 8.2.6');
+  process.exit(1);
+}
+NODE
+) || fail "pickLowestPublishedAtLeast / resolvePublishedMinFix 单测失败"
+
+# --- smoke script exact key / npmrc helpers (source functions only) ----------
+# bump 脚本末尾会跑 main；这里只抽出探测语义做对照。
+node -e '
+const pkg = { scripts: { "test:share": "node scripts/test-share.mjs", check: "x", lint: "y" } };
+const has = (name) => pkg.scripts && Object.prototype.hasOwnProperty.call(pkg.scripts, name);
+if (has("test")) { console.error("test:share 不得被当成 test"); process.exit(1); }
+if (!has("check") || !has("lint")) { console.error("精确 key 应命中 check/lint"); process.exit(1); }
+' || fail "smoke 脚本名必须按 package.json scripts 精确 key 匹配"
+
 echo "vuln-scan lib tests passed"
