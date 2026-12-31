@@ -20,6 +20,7 @@ test -f release/resolve-release-branch.sh
 bash -n release/resolve-release-branch.sh
 bash -n release/lists-lib.sh
 bash release/test-resolve-release-branch.sh
+bash release/test-git-fetch-updates-origin-ref.sh
 bash release/test-lists-lib.sh
 test -f bump-cloudflare-dependencies/packages.allowlist
 test -f repos.exclude

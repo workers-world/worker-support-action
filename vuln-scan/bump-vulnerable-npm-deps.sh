@@ -287,6 +287,20 @@ run_install_logged() {
   fi
 }
 
+# stderr excerpt: npm errors plus tail (plain tail -30 hid npm ci EUSAGE above help text).
+print_fail_log_excerpt() {
+  local log_file="$1"
+  local tail_n="${2:-80}"
+  [[ -f "$log_file" ]] || return 0
+  if grep -qE '^npm error|^npm ERR!|EUSAGE|Cannot read properties of null' "$log_file" 2>/dev/null; then
+    echo "--- npm errors (from log) ---" >&2
+    grep -E '^npm error|^npm ERR!|EUSAGE|Cannot read properties of null|^[^ ]+ error ' "$log_file" \
+      | tail -30 >&2 || true
+  fi
+  echo "--- log tail (last ${tail_n} lines) ---" >&2
+  tail -"$tail_n" "$log_file" >&2 || true
+}
+
 update_lockfile() {
   local repo_dir="$1"
   local log_file="${2:-}"
@@ -299,15 +313,18 @@ update_lockfile() {
   case "$(detect_package_manager "$repo_dir")" in
     pnpm)
       (cd "$repo_dir" && corepack enable pnpm 2>/dev/null || true)
-      run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && pnpm install --no-frozen-lockfile"
+      run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && pnpm install --no-frozen-lockfile" || return 1
       ;;
     yarn)
       (cd "$repo_dir" && corepack enable yarn 2>/dev/null || true)
-      run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && { yarn install --mode update-lockfile 2>/dev/null || yarn install; }"
+      run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && { yarn install --mode update-lockfile 2>/dev/null || yarn install; }" \
+        || return 1
       ;;
     npm)
       if ! run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && npm install --package-lock-only --no-audit --no-fund"; then
-        run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && npm install --no-audit --no-fund"
+        if ! run_install_logged "$log_file" bash -c "cd $(printf '%q' "$repo_dir") && npm install --no-audit --no-fund"; then
+          return 1
+        fi
       fi
       if [[ "$prev_indent" == "4" ]]; then
         rewrite_lock_indent "$repo_dir/package-lock.json" 4
@@ -611,7 +628,7 @@ open_remote_pr() {
   node "$VULN_LIB_MJS" apply-fixes "$repo_dir" "$osv_json" >&2
   if ! update_lockfile "$repo_dir" "$lock_log"; then
     echo "BLOCK $name: lockfile 刷新失败，不建 PR" >&2
-    tail -20 "$lock_log" >&2 || true
+    print_fail_log_excerpt "$lock_log" 60
     reset_repo_branch "$repo_dir" "$branch" "$bump_branch"
     rm -f "$lock_log" "$smoke_log" "$osv_json"
     echo "BLOCK_REASON $name|lockfile_failed" >&2
@@ -621,7 +638,7 @@ open_remote_pr() {
 
   if ! run_pre_pr_smoke "$repo_dir" "$smoke_log"; then
     echo "BLOCK $name: pre-PR smoke 失败，不建 PR" >&2
-    tail -30 "$smoke_log" >&2 || true
+    print_fail_log_excerpt "$smoke_log" 80
     reset_repo_branch "$repo_dir" "$branch" "$bump_branch"
     rm -f "$lock_log" "$smoke_log" "$osv_json"
     echo "BLOCK_REASON $name|smoke_failed" >&2
@@ -643,8 +660,9 @@ open_remote_pr() {
     rm -f "$lock_log" "$smoke_log" "$osv_json"
     return 2
   fi
-  if ! git -C "$repo_dir" push -u origin "$bump_branch" 2>&1; then
-    echo "FAIL $name: push 失败" >&2
+  push_err=""
+  if ! push_err="$(git -C "$repo_dir" push -u origin "$bump_branch" 2>&1)"; then
+    echo "FAIL $name: push 失败 — ${push_err}" >&2
     rm -f "$lock_log" "$smoke_log" "$osv_json"
     return 2
   fi
@@ -684,13 +702,14 @@ run_remote_apply() {
   process_one() {
     local name="$1"
     local dir="$workdir/$name"
-    local pr_line rc=0
+    local pr_line rc=0 out=""
     [[ ! -f "$dir/package.json" ]] && {
       echo "SKIP $name: 无 package.json" >&2
       skip_count=$((skip_count + 1))
       return 0
     }
-    pr_line="$(open_remote_pr "$name" "$dir")" || rc=$?
+    out="$(open_remote_pr "$name" "$dir")" || rc=$?
+    pr_line="$(printf '%s\n' "$out" | grep -E '^PR_URL:' | tail -1)"
     if [[ "$rc" -eq 0 && "$pr_line" == PR_URL:http* ]]; then
       pr_urls+=("${pr_line#PR_URL:}")
       pr_count=$((pr_count + 1))
