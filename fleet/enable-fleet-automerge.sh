@@ -78,15 +78,32 @@ ensure_label() {
   gh label create "$name" --repo "$REPO" --color "$color" --description "$desc" >/dev/null 2>&1 || true
 }
 
+pr_has_label() {
+  local label="$1"
+  gh pr view "$pr_num" --repo "$REPO" --json labels -q '.labels[].name' 2>/dev/null \
+    | grep -qxF "$label"
+}
+
+add_pr_label() {
+  local label="$1"
+  local edit_err=""
+  if pr_has_label "$label"; then
+    echo "FLEET_LABEL $REPO#$pr_num $label (already on PR)"
+    return 0
+  fi
+  if ! edit_err="$(gh pr edit "$pr_num" --repo "$REPO" --add-label "$label" 2>&1)"; then
+    echo "::error::$REPO#$pr_num 添加 $label 失败: ${edit_err}" >&2
+    echo "FLEET_LABEL_FAIL $REPO#$pr_num: $label: ${edit_err}"
+    return 1
+  fi
+  echo "FLEET_LABEL $REPO#$pr_num $label"
+  return 0
+}
+
 ensure_label "$READY_LABEL" "0E8A16" "Fleet bot PR ready for dev auto-merge when checks pass"
 ensure_label "$TYPE_LABEL" "1D76DB" "Fleet bot PR type ${TYPE_ID}"
 
-if ! gh pr edit "$pr_num" --repo "$REPO" --add-label "$TYPE_LABEL" >/dev/null 2>&1; then
-  echo "::error::$REPO#$pr_num 添加 $TYPE_LABEL 失败" >&2
-  echo "FLEET_LABEL_FAIL $REPO#$pr_num: $TYPE_LABEL"
-else
-  echo "FLEET_LABEL $REPO#$pr_num $TYPE_LABEL"
-fi
+add_pr_label "$TYPE_LABEL" || true
 
 if [[ "$AUTO" != "true" ]]; then
   gh pr edit "$pr_num" --repo "$REPO" --remove-label "$READY_LABEL" >/dev/null 2>&1 || true
@@ -97,12 +114,7 @@ if [[ "$AUTO" != "true" ]]; then
   exit 0
 fi
 
-if ! gh pr edit "$pr_num" --repo "$REPO" --add-label "$READY_LABEL" >/dev/null 2>&1; then
-  echo "::error::$REPO#$pr_num 添加 $READY_LABEL 失败" >&2
-  echo "FLEET_LABEL_FAIL $REPO#$pr_num: $READY_LABEL"
-else
-  echo "FLEET_LABEL $REPO#$pr_num $READY_LABEL"
-fi
+add_pr_label "$READY_LABEL" || true
 
 merge_err=""
 if merge_err="$(gh pr merge "$pr_num" --repo "$REPO" --auto --squash 2>&1)"; then

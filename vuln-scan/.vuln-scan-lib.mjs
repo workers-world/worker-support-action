@@ -171,7 +171,7 @@ function formatLine(f) {
 
 // --- apply ------------------------------------------------------------------
 // Direct dep -> pin exact minFix in its own section.
-// Transitive -> npm `overrides` pin exact minFix (existing keys untouched).
+// Transitive -> npm `overrides` pin exact minFix (raise stale override below minFix).
 const VITEST_FAMILY = ['@vitest/coverage-v8', '@vitest/ui', '@vitest/browser', '@vitest/mocker'];
 
 function exactPinnedVersion(spec) {
@@ -228,9 +228,15 @@ export function applyFixes(repoDir, osvJsonPath) {
       if (!pkg.overrides || typeof pkg.overrides !== 'object' || Array.isArray(pkg.overrides)) {
         pkg.overrides = {};
       }
-      if (Object.prototype.hasOwnProperty.call(pkg.overrides, f.name)) continue;
-      pkg.overrides[f.name] = f.minFix;
-      applied.push(f);
+      if (Object.prototype.hasOwnProperty.call(pkg.overrides, f.name)) {
+        const cur = pkg.overrides[f.name];
+        if (alreadyAtLeast(cur, f.minFix)) continue;
+        pkg.overrides[f.name] = f.minFix;
+        applied.push({ ...f, installed: cur, section: 'overrides' });
+      } else {
+        pkg.overrides[f.name] = f.minFix;
+        applied.push(f);
+      }
     }
   }
 

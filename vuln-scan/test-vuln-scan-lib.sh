@@ -114,6 +114,58 @@ VITEST_APPLIED2="$(node "$LIB" apply-fixes "$VITEST_TMP" "$VITEST_TMP/osv-result
 [[ "$(grep -c . <<< "$VITEST_APPLIED2" || true)" -eq 0 ]] || fail "vitest family 对齐应幂等，got: $VITEST_APPLIED2"
 rm -rf "$VITEST_TMP"
 
+# --- stale overrides below minFix should be raised (ws 8.23.0 -> 8.23.4) -----
+OVR_TMP="$(mktemp -d)"
+cat >"$OVR_TMP/package.json" <<'EOF'
+{
+  "name": "override-stale-fixture",
+  "overrides": {
+    "ws": "8.23.0"
+  }
+}
+EOF
+cat >"$OVR_TMP/osv-results.json" <<'EOF'
+{
+  "results": [
+    {
+      "packages": [
+        {
+          "package": { "name": "ws", "version": "8.23.0", "ecosystem": "npm" },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-ws-stale",
+              "affected": [
+                {
+                  "package": { "name": "ws", "ecosystem": "npm" },
+                  "ranges": [
+                    {
+                      "type": "SEMVER",
+                      "events": [{ "introduced": "0" }, { "fixed": "8.23.4" }]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+OVR_APPLIED="$(node "$LIB" apply-fixes "$OVR_TMP" "$OVR_TMP/osv-results.json")"
+grep -qx 'ws|overrides|8.23.0|8.23.4|GHSA-ws-stale' <<< "$OVR_APPLIED" \
+  || fail "stale override 应升到 minFix，got: $OVR_APPLIED"
+node -e '
+const fs = require("fs");
+const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const assert = require("assert");
+assert.strictEqual(pkg.overrides.ws, "8.23.4");
+' "$OVR_TMP/package.json" || fail "overrides.ws 未写到 8.23.4"
+OVR_APPLIED2="$(node "$LIB" apply-fixes "$OVR_TMP" "$OVR_TMP/osv-results.json")"
+[[ "$(grep -c . <<< "$OVR_APPLIED2" || true)" -eq 0 ]] || fail "已达标 override 应幂等，got: $OVR_APPLIED2"
+rm -rf "$OVR_TMP"
+
 # --- smoke script exact key / npmrc helpers (source functions only) ----------
 # bump 脚本末尾会跑 main；这里只抽出探测语义做对照。
 node -e '
