@@ -581,7 +581,7 @@ EOF
 open_remote_pr() {
   local name="$1"
   local repo_dir="$2"
-  local branch bump_branch pr_url n today
+  local branch bump_branch pr_url n today open_pr_json pr_plan
   local lock_result="skipped" smoke_result="skipped"
   local lock_log smoke_log osv_json
   lock_log="$(mktemp)"
@@ -662,9 +662,16 @@ open_remote_pr() {
     rm -f "$lock_log" "$smoke_log" "$osv_json"
     return 2
   fi
-  push_err=""
-  if ! push_err="$(git -C "$repo_dir" push -u origin "$bump_branch" 2>&1)"; then
-    echo "FAIL $name: push 失败 — ${push_err}" >&2
+  open_pr_json="$(gh pr list --repo "workers-world/$name" --state open --head "$bump_branch" \
+    --json number,title,headRefName,url 2>/dev/null || echo '[]')"
+  pr_plan="$(classify_vuln_branch_pr_plan "$bump_branch" "$VULN_DEPS_PR_TITLE" "$open_pr_json")"
+  if [[ "$pr_plan" == fail:* ]]; then
+    echo "FAIL $name: bump 分支已有非漏洞修复的 open PR（${pr_plan#fail:}），不覆盖" >&2
+    rm -f "$lock_log" "$smoke_log" "$osv_json"
+    return 2
+  fi
+  if ! push_vuln_fix_branch "$repo_dir" "$bump_branch"; then
+    echo "FAIL $name: push 失败（见上方 git 输出）" >&2
     rm -f "$lock_log" "$smoke_log" "$osv_json"
     return 2
   fi
@@ -672,13 +679,19 @@ open_remote_pr() {
 
   gh label create "fleet:vuln" --repo "workers-world/$name" --color "1D76DB" \
     --description "Fleet bot PR type vuln" >/dev/null 2>&1 || true
-  pr_url="$(gh pr create \
-    --repo "workers-world/$name" \
-    --base "$branch" \
-    --head "$bump_branch" \
-    --title "$VULN_DEPS_PR_TITLE" \
-    --label "fleet:vuln" \
-    --body "$(pr_body "$repo_dir" "$osv_json" "$lock_result" "$smoke_result")")"
+  if [[ "$pr_plan" == reuse:* ]]; then
+    pr_url="${pr_plan#reuse:}"
+    gh pr edit "$pr_url" --repo "workers-world/$name" \
+      --body "$(pr_body "$repo_dir" "$osv_json" "$lock_result" "$smoke_result")" >/dev/null 2>&1 || true
+  else
+    pr_url="$(gh pr create \
+      --repo "workers-world/$name" \
+      --base "$branch" \
+      --head "$bump_branch" \
+      --title "$VULN_DEPS_PR_TITLE" \
+      --label "fleet:vuln" \
+      --body "$(pr_body "$repo_dir" "$osv_json" "$lock_result" "$smoke_result")")"
+  fi
   echo "PR $name: $pr_url" >&2
   gate_n1_enable_automerge "$name" "$pr_url"
   if [[ "$AUTO_MERGE" -eq 1 ]]; then
